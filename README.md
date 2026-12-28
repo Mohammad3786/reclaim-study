@@ -2,7 +2,7 @@
 
 A premium, **100% free, zero-ads, offline-first** Android study and focus app inspired by Regain — built with Flutter and native Android Kotlin services.
 
-> **Direct APK Download:** Head to the [Releases](https://github.com/Mohammad3786/reclaim-study/releases/latest) page and download **`Reclaim-v1.0.0.apk`** on your Android phone (Android 7.0+ / API 24–36).
+> **Direct APK Download:** Tap here to download **[Reclaim-v1.0.0.apk](https://github.com/Mohammad3786/reclaim-study/raw/main/releases/Reclaim-v1.0.0.apk)** (`50 MB`, Android 7.0+ / API 24–36, SHA-256 `6e97429f5e2de27b53eb903bde64a4a2f7e010c5de6285d40b48060207fe8c08`).
 
 ## Features (All Unlocked Free Forever)
 
@@ -42,7 +42,7 @@ Reclaim **does not declare the `INTERNET` permission** in its release APK. All s
 
 ## Quick Install on Android
 
-1. Download **`Reclaim-v1.0.0.apk`** from [Releases](https://github.com/Mohammad3786/reclaim-study/releases/latest).
+1. Download **[Reclaim-v1.0.0.apk](https://github.com/Mohammad3786/reclaim-study/raw/main/releases/Reclaim-v1.0.0.apk)** (`50 MB`).
 2. Open the downloaded file on your Android phone (allow *Install unknown apps* if prompted).
 3. Inside the **Shield** tab, optionally grant:
    - *App & Reels Blocker* (Accessibility)
