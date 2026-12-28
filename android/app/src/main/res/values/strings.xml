@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Reclaim</string>
+    <string name="accessibility_service_description">Reclaim uses Accessibility locally on your device to block distracting apps, Instagram Reels, YouTube Shorts, Snapchat Spotlight, Facebook Reels, and distracting websites during your chosen study sessions. Zero data leaves your phone.</string>
+</resources>
