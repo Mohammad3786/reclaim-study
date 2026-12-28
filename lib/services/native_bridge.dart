@@ -3,8 +3,9 @@ import 'package:flutter/services.dart';
 import '../models/models.dart';
 
 /// Bridges Flutter to native Android Kotlin services:
-/// local JSON persistence, UsageStatsManager, AccessibilityService shield,
-/// foreground timer notification, DND toggle, WakeLock, and offline AudioTrack mixer.
+/// atomic JSON storage, UsageEvents monitor, AccessibilityService blocker,
+/// WindowManager overlay shield, foreground watchdog, battery exemption,
+/// DND toggle, WakeLock, and offline AudioTrack ambient sound mixer.
 class NativeBridge {
   static const MethodChannel _channel = MethodChannel('com.reclaim.study/native');
 
@@ -32,6 +33,8 @@ class NativeBridge {
       return PermissionsStatus(
         usageAccess: (map['usageAccess'] as bool?) ?? false,
         accessibility: (map['accessibility'] as bool?) ?? false,
+        overlay: (map['overlay'] as bool?) ?? false,
+        batteryExempt: (map['batteryExempt'] as bool?) ?? false,
         dndPolicy: (map['dndPolicy'] as bool?) ?? false,
         notifications: (map['notifications'] as bool?) ?? false,
         blockedCount: (map['blockedCount'] as int?) ?? 0,
@@ -53,6 +56,18 @@ class NativeBridge {
     } catch (_) {}
   }
 
+  static Future<void> openOverlaySettings() async {
+    try {
+      await _channel.invokeMethod('openOverlaySettings');
+    } catch (_) {}
+  }
+
+  static Future<void> requestIgnoreBatteryOptimizations() async {
+    try {
+      await _channel.invokeMethod('requestIgnoreBatteryOptimizations');
+    } catch (_) {}
+  }
+
   static Future<void> openDndSettings() async {
     try {
       await _channel.invokeMethod('openDndSettings');
@@ -63,6 +78,33 @@ class NativeBridge {
     try {
       await _channel.invokeMethod('openNotificationSettings');
     } catch (_) {}
+  }
+
+  static Future<bool> testShieldOverlay() async {
+    try {
+      final res = await _channel.invokeMethod<bool>('testShieldOverlay');
+      return res ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<List<BlockedEventItem>> getBlockedEventsLog() async {
+    try {
+      final list = await _channel.invokeListMethod<dynamic>('getBlockedEventsLog');
+      if (list == null) return [];
+      return list.map((e) {
+        final m = Map<String, dynamic>.from(e as Map);
+        final ts = (m['timestamp'] as num?)?.toInt() ?? 0;
+        return BlockedEventItem(
+          label: (m['label'] as String?) ?? 'App',
+          reason: (m['reason'] as String?) ?? 'Blocked',
+          timestamp: DateTime.fromMillisecondsSinceEpoch(ts),
+        );
+      }).toList();
+    } catch (_) {
+      return [];
+    }
   }
 
   static Future<bool> setDndEnabled(bool enabled) async {
@@ -124,12 +166,12 @@ class NativeBridge {
     }
   }
 
-  static Future<({bool granted, int totalMinutes, List<UsageStatItem> apps})>
+  static Future<({bool granted, int totalMinutes, int totalLaunches, List<UsageStatItem> apps})>
       getTodayScreenTime() async {
     try {
       final map = await _channel.invokeMapMethod<String, dynamic>('getTodayScreenTime');
       if (map == null) {
-        return (granted: false, totalMinutes: 0, apps: <UsageStatItem>[]);
+        return (granted: false, totalMinutes: 0, totalLaunches: 0, apps: <UsageStatItem>[]);
       }
       final rawApps = (map['apps'] as List<dynamic>?) ?? [];
       final apps = rawApps.map((e) {
@@ -138,15 +180,17 @@ class NativeBridge {
           packageName: (m['packageName'] as String?) ?? '',
           appName: (m['appName'] as String?) ?? '',
           minutes: (m['minutes'] as int?) ?? 0,
+          launches: (m['launches'] as int?) ?? 0,
         );
       }).toList();
       return (
         granted: (map['granted'] as bool?) ?? false,
         totalMinutes: (map['totalMinutes'] as int?) ?? 0,
+        totalLaunches: (map['totalLaunches'] as int?) ?? 0,
         apps: apps,
       );
     } catch (_) {
-      return (granted: false, totalMinutes: 0, apps: <UsageStatItem>[]);
+      return (granted: false, totalMinutes: 0, totalLaunches: 0, apps: <UsageStatItem>[]);
     }
   }
 

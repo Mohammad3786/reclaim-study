@@ -1,42 +1,51 @@
 package com.reclaim.reclaim
 
 import android.accessibilityservice.AccessibilityService
-import android.content.Context
-import android.content.Intent
 import android.os.Handler
 import android.os.Looper
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import org.json.JSONArray
-import org.json.JSONObject
+import android.widget.Toast
 
 /**
- * Local-only AccessibilityService implementing Regain-style app blocking,
- * Instagram Reels / YouTube Shorts / Snapchat Spotlight / Facebook Reels blocking,
- * YouTube Study Mode filtering, and distracting website blocking.
- *
- * Zero data leaves the device. All rules are stored in SharedPreferences.
+ * Dual-engine local-only AccessibilityService:
+ * 1. Enforces always-blocked apps, active Focus/Strict Mode sessions (epoch clock),
+ *    live schedules, and REAL daily app quotas via ShieldRuleEngine + OverlayShieldManager.
+ * 2. Stops doomscrolling: Instagram Reels, YouTube Shorts, Snapchat Spotlight, Facebook Reels.
+ * 3. Blocks distracting websites in Chrome, Brave, Firefox, Edge, Opera, Samsung Internet, DuckDuckGo, Kiwi, Vivaldi.
+ * 4. Protects Reclaim from being uninstalled or disabled during active Strict Mode.
  */
 class ReclaimBlockerService : AccessibilityService() {
 
     companion object {
-        const val PREFS_NAME = "reclaim_shield_prefs"
-        const val KEY_CONFIG = "shield_config_json"
-        const val KEY_BLOCKED_COUNT = "blocked_distractions_count"
-
         private val BROWSER_PACKAGES = setOf(
             "com.android.chrome",
+            "com.chrome.beta",
             "com.brave.browser",
             "org.mozilla.firefox",
+            "org.mozilla.focus",
             "com.opera.browser",
+            "com.opera.mini.native",
             "com.microsoft.emmx",
             "com.sec.android.app.sbrowser",
-            "com.duckduckgo.mobile.android"
+            "com.duckduckgo.mobile.android",
+            "com.kiwibrowser.browser",
+            "com.vivaldi.browser"
         )
     }
 
     private val handler = Handler(Looper.getMainLooper())
-    private var lastActionMs = 0L
+    private var lastBlockMs = 0L
+    private var lastBounceMs = 0L
+    private var lastToastMs = 0L
+
+    override fun onServiceConnected() {
+        super.onServiceConnected()
+        // Ensure foreground watchdog is running if any schedule/quota/session is active
+        if (ShieldRuleEngine.hasAnyActiveProtection(this)) {
+            FocusTimerService.startWatchdog(this)
+        }
+    }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
         event ?: return
@@ -44,123 +53,138 @@ class ReclaimBlockerService : AccessibilityService() {
         if (pkg == packageName || pkg == "com.android.systemui") return
 
         val now = System.currentTimeMillis()
-        if (now - lastActionMs < 650) return
+        val cfg = ShieldRuleEngine.getConfig(this) ?: return
+        val focusActive = ShieldRuleEngine.isFocusSessionActive(cfg, now)
+        val strictMode = ShieldRuleEngine.isStrictActive(cfg, now)
+        val schedName = ShieldRuleEngine.activeScheduleName(cfg)
 
-        val prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        val raw = prefs.getString(KEY_CONFIG, null) ?: return
-        val cfg = try {
-            JSONObject(raw)
-        } catch (_: Exception) {
+        // 1. Strict Mode anti-uninstall / anti-disable guard
+        if (strictMode && pkg == "com.android.settings" && now - lastBlockMs > 850L) {
+            val root = rootInActiveWindow
+            if (root != null) {
+                val txt = collectVisibleText(root, maxDepth = 6).lowercase()
+                if (txt.contains("reclaim") && (
+                        txt.contains("uninstall") ||
+                        txt.contains("force stop") ||
+                        txt.contains("use reclaim") ||
+                        txt.contains("reclaim focus")
+                    )) {
+                    lastBlockMs = now
+                    val rem = ShieldRuleEngine.remainingLabel(cfg, now)
+                    val reason = "Cannot disable or uninstall during Strict Mode • $rem"
+                    ShieldRuleEngine.recordBlockedEvent(this, "Strict Mode Guard", reason)
+                    performGlobalAction(GLOBAL_ACTION_HOME)
+                    OverlayShieldManager.show(this, "Strict Mode Lock", reason)
+                    return
+                }
+            }
+        }
+
+        // 2. Full app block (always-blocked, Focus/Strict session, live schedule, OR real daily quota!)
+        val decision = ShieldRuleEngine.evaluateApp(this, pkg)
+        if (decision.shouldBlock && now - lastBlockMs > 850L) {
+            lastBlockMs = now
+            ShieldRuleEngine.recordBlockedEvent(this, decision.label, decision.reason)
+            performGlobalAction(GLOBAL_ACTION_HOME)
+            OverlayShieldManager.show(this, decision.label, decision.reason)
             return
         }
 
-        val sessionActive = cfg.optBoolean("sessionActive", false)
-        val strictMode = cfg.optBoolean("strictMode", false)
-        val remainingText = cfg.optString("remainingText", "Focus session running")
-        val blockedPkgs = jsonArrayToSet(cfg.optJSONArray("blockedPackages"))
-        val alwaysBlockedPkgs = jsonArrayToSet(cfg.optJSONArray("alwaysBlockedPackages"))
-        val blockedSites = jsonArrayToSet(cfg.optJSONArray("blockedSites"))
+        // 3. Targeted Doomscroll Blockers (keeps DMs & lectures usable!)
+        if (now - lastBounceMs < 750L) return
+        val root = rootInActiveWindow ?: return
+
         val blockReels = cfg.optBoolean("blockInstagramReels", true)
         val blockShorts = cfg.optBoolean("blockYoutubeShorts", true)
         val blockSnapchat = cfg.optBoolean("blockSnapchatSpotlight", true)
         val blockFbReels = cfg.optBoolean("blockFacebookReels", true)
         val ytStudyMode = cfg.optBoolean("youtubeStudyMode", false)
         val siteBlocking = cfg.optBoolean("siteBlockingEnabled", true)
-        val scheduleActive = cfg.optBoolean("scheduleActive", false)
 
-        // 1. Strict uninstall-prevention nudge (only when Strict Mode is active)
-        if (sessionActive && strictMode && pkg == "com.android.settings") {
-            val root = rootInActiveWindow
-            if (root != null && containsAnyText(root, listOf("reclaim", "uninstall", "force stop", "accessibility"))) {
-                val txt = collectVisibleText(root).lowercase()
-                if (txt.contains("reclaim") && (txt.contains("uninstall") || txt.contains("force stop") || txt.contains("use reclaim"))) {
-                    triggerBlockOverlay(
-                        label = "Strict Mode Lock",
-                        reason = "Cannot disable or uninstall during Strict Mode ($remainingText)",
-                        prefs = prefs
-                    )
-                    return
-                }
-            }
-        }
-
-        // 2. Full app blocking during Focus Session, active schedule, or always-blocked list
-        val shouldBlockApp = alwaysBlockedPkgs.contains(pkg) ||
-            ((sessionActive || scheduleActive) && blockedPkgs.contains(pkg))
-
-        if (shouldBlockApp) {
-            val label = resolveAppName(pkg)
-            val reason = when {
-                sessionActive && strictMode -> "Strict Mode active • $remainingText left"
-                sessionActive -> "Focus session active • $remainingText left"
-                scheduleActive -> "Scheduled Study Block is active"
-                else -> "Blocked by your Reclaim Shield rule"
-            }
-            triggerBlockOverlay(label, reason, prefs)
-            return
-        }
-
-        // 3. Targeted Reels / Shorts / Spotlight blocking (keeps DMs & lectures usable!)
-        val root = rootInActiveWindow ?: return
-
-        if (blockReels && pkg == "com.instagram.android") {
-            if (hasViewId(root, listOf(
-                    "com.instagram.android:id/clips_viewer_view_pager",
-                    "com.instagram.android:id/clips_video_container"
-                ))) {
-                bounceBack(prefs)
+        if (blockReels && (pkg == "com.instagram.android" || pkg == "com.instagram.lite")) {
+            val inReels = hasViewId(root, listOf(
+                "com.instagram.android:id/clips_viewer_view_pager",
+                "com.instagram.android:id/clips_video_container",
+                "com.instagram.android:id/clips_swipe_refresh_container",
+                "com.instagram.android:id/clips_tab_bar_icon_overlay"
+            )) || hasSelectedTabDescription(root, listOf("reels"))
+            if (inReels) {
+                bounceBack("Instagram Reels", "Reels blocked — stay intentional")
                 return
             }
         }
 
-        if (pkg == "com.google.android.youtube") {
+        if (pkg == "com.google.android.youtube" || pkg == "app.revanced.android.youtube") {
             if (blockShorts || ytStudyMode) {
-                if (hasViewId(root, listOf(
-                        "com.google.android.youtube:id/reel_player_page_container",
-                        "com.google.android.youtube:id/reel_watch_fragment_root"
-                    ))) {
-                    bounceBack(prefs)
+                val inShorts = hasViewId(root, listOf(
+                    "com.google.android.youtube:id/reel_player_page_container",
+                    "com.google.android.youtube:id/reel_watch_fragment_root",
+                    "com.google.android.youtube:id/reel_recycler",
+                    "com.google.android.youtube:id/reel_player_underlay"
+                )) || hasSelectedTabDescription(root, listOf("shorts"))
+                if (inShorts) {
+                    bounceBack("YouTube Shorts", "Shorts blocked — keep learning")
                     return
                 }
             }
-            if (ytStudyMode && sessionActive) {
-                val ytText = collectVisibleText(root).lowercase()
-                val whitelist = jsonArrayToSet(cfg.optJSONArray("youtubeWhitelist"))
-                if (whitelist.isNotEmpty() && ytText.contains("shorts")) {
-                    // Only block obvious shorts feed markers during study mode
-                    if (hasViewId(root, listOf("com.google.android.youtube:id/reel_recycler"))) {
-                        bounceBack(prefs)
-                        return
+            if (ytStudyMode && focusActive) {
+                val whitelist = ShieldRuleEngine.jsonArrayToSet(cfg.optJSONArray("youtubeWhitelist"))
+                if (whitelist.isNotEmpty()) {
+                    val isVideoWatch = hasViewId(root, listOf(
+                        "com.google.android.youtube:id/watch_player",
+                        "com.google.android.youtube:id/player_view"
+                    ))
+                    if (isVideoWatch) {
+                        val txt = collectVisibleText(root, maxDepth = 5).lowercase()
+                        val allowed = whitelist.any { txt.contains(it.lowercase()) }
+                        val isSearch = txt.contains("search youtube") || txt.contains("clear search")
+                        if (!allowed && !isSearch && txt.length > 40) {
+                            bounceBack("YouTube Study Mode", "Only whitelisted study channels allowed during focus")
+                            return
+                        }
                     }
                 }
             }
         }
 
         if (blockSnapchat && pkg == "com.snapchat.android") {
-            if (hasViewId(root, listOf("com.snapchat.android:id/spotlight_fragment_container"))) {
-                bounceBack(prefs)
+            val inSpotlight = hasViewId(root, listOf(
+                "com.snapchat.android:id/spotlight_fragment_container",
+                "com.snapchat.android:id/opera_viewer_root"
+            )) || hasSelectedTabDescription(root, listOf("spotlight"))
+            if (inSpotlight) {
+                bounceBack("Snapchat Spotlight", "Spotlight blocked — stay focused")
                 return
             }
         }
 
-        if (blockFbReels && pkg == "com.facebook.katana") {
-            if (containsAnyText(root, listOf("reels and short videos", "watch reels"))) {
-                bounceBack(prefs)
+        if (blockFbReels && (pkg == "com.facebook.katana" || pkg == "com.facebook.lite")) {
+            val inFbReels = hasViewId(root, listOf(
+                "com.facebook.katana:id/fb_reels_viewer_root"
+            )) || hasSelectedTabDescription(root, listOf("reels"))
+            if (inFbReels) {
+                bounceBack("Facebook Reels", "Reels blocked — stay focused")
                 return
             }
         }
 
-        // 4. Browser distracting website blocker
-        if (siteBlocking && (sessionActive || scheduleActive) && BROWSER_PACKAGES.contains(pkg) && blockedSites.isNotEmpty()) {
-            val urlText = findUrlBarText(root, pkg)?.lowercase() ?: return
-            for (domain in blockedSites) {
-                if (domain.isNotBlank() && urlText.contains(domain.lowercase())) {
-                    triggerBlockOverlay(
-                        label = domain,
-                        reason = "Distracting site blocked • $remainingText",
-                        prefs = prefs
-                    )
-                    return
+        // 4. Browser distracting website blocker (active during focus, schedule, or always when enabled)
+        val enforceSites = siteBlocking && (focusActive || schedName != null)
+        if (enforceSites && BROWSER_PACKAGES.contains(pkg)) {
+            val blockedSites = ShieldRuleEngine.jsonArrayToSet(cfg.optJSONArray("blockedSites"))
+            if (blockedSites.isNotEmpty()) {
+                val url = findUrlBarText(root, pkg)?.lowercase() ?: return
+                for (domain in blockedSites) {
+                    val clean = domain.trim().lowercase()
+                    if (clean.isNotEmpty() && url.contains(clean)) {
+                        lastBlockMs = now
+                        val rem = if (focusActive) ShieldRuleEngine.remainingLabel(cfg, now) else (schedName ?: "Schedule active")
+                        val reason = "Blocked website • $rem"
+                        ShieldRuleEngine.recordBlockedEvent(this, clean, reason)
+                        performGlobalAction(GLOBAL_ACTION_BACK)
+                        OverlayShieldManager.show(this, clean, reason)
+                        return
+                    }
                 }
             }
         }
@@ -168,38 +192,18 @@ class ReclaimBlockerService : AccessibilityService() {
 
     override fun onInterrupt() {}
 
-    private fun triggerBlockOverlay(label: String, reason: String, prefs: android.content.SharedPreferences) {
-        lastActionMs = System.currentTimeMillis()
-        incrementBlockedCount(prefs)
-        handler.post {
-            try {
-                val i = Intent(this, BlockOverlayActivity::class.java).apply {
-                    flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                    putExtra("blocked_label", label)
-                    putExtra("reason", reason)
-                }
-                startActivity(i)
-            } catch (_: Exception) {}
-        }
-    }
-
-    private fun bounceBack(prefs: android.content.SharedPreferences) {
-        lastActionMs = System.currentTimeMillis()
-        incrementBlockedCount(prefs)
+    private fun bounceBack(label: String, reason: String) {
+        val now = System.currentTimeMillis()
+        lastBounceMs = now
+        ShieldRuleEngine.recordBlockedEvent(this, label, reason)
         performGlobalAction(GLOBAL_ACTION_BACK)
-    }
-
-    private fun incrementBlockedCount(prefs: android.content.SharedPreferences) {
-        val current = prefs.getInt(KEY_BLOCKED_COUNT, 0)
-        prefs.edit().putInt(KEY_BLOCKED_COUNT, current + 1).apply()
-    }
-
-    private fun resolveAppName(pkg: String): String {
-        return try {
-            val info = packageManager.getApplicationInfo(pkg, 0)
-            packageManager.getApplicationLabel(info).toString()
-        } catch (_: Exception) {
-            pkg.substringAfterLast('.')
+        if (now - lastToastMs > 2200L) {
+            lastToastMs = now
+            handler.post {
+                try {
+                    Toast.makeText(applicationContext, "Reclaim: $reason", Toast.LENGTH_SHORT).show()
+                } catch (_: Exception) {}
+            }
         }
     }
 
@@ -215,12 +219,31 @@ class ReclaimBlockerService : AccessibilityService() {
         return false
     }
 
+    private fun hasSelectedTabDescription(node: AccessibilityNodeInfo?, terms: List<String>, depth: Int = 0): Boolean {
+        if (node == null || depth > 5) return false
+        if (node.isSelected) {
+            val desc = node.contentDescription?.toString()?.lowercase() ?: ""
+            val txt = node.text?.toString()?.lowercase() ?: ""
+            if (terms.any { desc.contains(it) || txt == it }) return true
+        }
+        for (i in 0 until node.childCount.coerceAtMost(14)) {
+            if (hasSelectedTabDescription(node.getChild(i), terms, depth + 1)) return true
+        }
+        return false
+    }
+
     private fun findUrlBarText(root: AccessibilityNodeInfo, pkg: String): String? {
         val candidateIds = listOf(
             "$pkg:id/url_bar",
             "$pkg:id/mozac_browser_toolbar_url_view",
             "$pkg:id/location_bar_edit_text",
-            "$pkg:id/search_box_text"
+            "$pkg:id/search_box_text",
+            "$pkg:id/omnibox_text_field",
+            "com.android.chrome:id/url_bar",
+            "com.brave.browser:id/url_bar",
+            "com.microsoft.emmx:id/url_bar",
+            "com.sec.android.app.sbrowser:id/location_bar_edit_text",
+            "com.duckduckgo.mobile.android:id/omnibarTextInput"
         )
         for (id in candidateIds) {
             val nodes = try {
@@ -236,36 +259,14 @@ class ReclaimBlockerService : AccessibilityService() {
         return null
     }
 
-    private fun containsAnyText(root: AccessibilityNodeInfo, terms: List<String>): Boolean {
-        for (term in terms) {
-            val matches = try {
-                root.findAccessibilityNodeInfosByText(term)
-            } catch (_: Exception) {
-                null
-            }
-            if (!matches.isNullOrEmpty()) return true
-        }
-        return false
-    }
-
-    private fun collectVisibleText(node: AccessibilityNodeInfo?, depth: Int = 0): String {
-        if (node == null || depth > 5) return ""
+    private fun collectVisibleText(node: AccessibilityNodeInfo?, maxDepth: Int, depth: Int = 0): String {
+        if (node == null || depth > maxDepth) return ""
         val sb = StringBuilder()
         node.text?.let { sb.append(it).append(' ') }
         node.contentDescription?.let { sb.append(it).append(' ') }
-        for (i in 0 until node.childCount.coerceAtMost(12)) {
-            sb.append(collectVisibleText(node.getChild(i), depth + 1))
+        for (i in 0 until node.childCount.coerceAtMost(14)) {
+            sb.append(collectVisibleText(node.getChild(i), maxDepth, depth + 1))
         }
         return sb.toString()
-    }
-
-    private fun jsonArrayToSet(arr: JSONArray?): Set<String> {
-        if (arr == null) return emptySet()
-        val out = mutableSetOf<String>()
-        for (i in 0 until arr.length()) {
-            val v = arr.optString(i)
-            if (!v.isNullOrBlank()) out.add(v)
-        }
-        return out
     }
 }

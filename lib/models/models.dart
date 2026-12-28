@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 
 enum TimerMode { pomodoro, deepWork, stopwatch, custom }
@@ -769,37 +770,75 @@ class AppSettings {
       );
 }
 
-class PeerMember {
-  final String name;
-  final int todayMinutes;
-  final int streak;
-  final bool studyingNow;
-  final bool isYou;
-
-  const PeerMember({
-    required this.name,
-    required this.todayMinutes,
-    required this.streak,
-    this.studyingNow = false,
-    this.isYou = false,
-  });
-}
-
-class StudyRoom {
+class SquadMember {
   final String id;
   final String name;
-  final String description;
-  final String code;
-  final int colorValue;
-  final List<PeerMember> peers;
+  final int todayMinutes;
+  final int totalMinutes;
+  final int streak;
+  final int xp;
+  final DateTime updatedAt;
 
-  const StudyRoom({
+  const SquadMember({
     required this.id,
     required this.name,
-    required this.description,
-    required this.code,
-    required this.colorValue,
-    required this.peers,
+    required this.todayMinutes,
+    required this.totalMinutes,
+    required this.streak,
+    required this.xp,
+    required this.updatedAt,
+  });
+
+  String encodeSyncCode() {
+    final json = jsonEncode(toJson());
+    return 'RCLM:${base64UrlEncode(utf8.encode(json))}';
+  }
+
+  static SquadMember? decodeSyncCode(String raw) {
+    try {
+      final clean = raw.trim();
+      final payload = clean.startsWith('RCLM:') ? clean.substring(5) : clean;
+      final normalized = base64Url.normalize(payload);
+      final json = utf8.decode(base64Url.decode(normalized));
+      final map = jsonDecode(json) as Map<String, dynamic>;
+      return SquadMember.fromJson(map);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'todayMinutes': todayMinutes,
+        'totalMinutes': totalMinutes,
+        'streak': streak,
+        'xp': xp,
+        'updatedAt': updatedAt.toIso8601String(),
+      };
+
+  factory SquadMember.fromJson(Map<String, dynamic> j) => SquadMember(
+        id: (j['id'] as String?) ?? 'm_${DateTime.now().millisecondsSinceEpoch}',
+        name: (j['name'] as String?) ?? 'Friend',
+        todayMinutes: (j['todayMinutes'] as int?) ?? 0,
+        totalMinutes: (j['totalMinutes'] as int?) ?? 0,
+        streak: (j['streak'] as int?) ?? 0,
+        xp: (j['xp'] as int?) ?? 0,
+        updatedAt: j['updatedAt'] != null
+            ? DateTime.parse(j['updatedAt'] as String)
+            : DateTime.now(),
+      );
+}
+
+class BlockedEventItem {
+  final String label;
+  final String reason;
+  final DateTime timestamp;
+
+  const BlockedEventItem({
+    required this.label,
+    required this.reason,
+    required this.timestamp,
   });
 }
 
@@ -837,17 +876,21 @@ class UsageStatItem {
   final String packageName;
   final String appName;
   final int minutes;
+  final int launches;
 
   const UsageStatItem({
     required this.packageName,
     required this.appName,
     required this.minutes,
+    this.launches = 0,
   });
 }
 
 class PermissionsStatus {
   final bool usageAccess;
   final bool accessibility;
+  final bool overlay;
+  final bool batteryExempt;
   final bool dndPolicy;
   final bool notifications;
   final int blockedCount;
@@ -855,6 +898,8 @@ class PermissionsStatus {
   const PermissionsStatus({
     this.usageAccess = false,
     this.accessibility = false,
+    this.overlay = false,
+    this.batteryExempt = false,
     this.dndPolicy = false,
     this.notifications = false,
     this.blockedCount = 0,

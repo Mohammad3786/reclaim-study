@@ -22,21 +22,27 @@ void main() {
         case 'setAmbientMix':
         case 'setKeepScreenOn':
         case 'setDndEnabled':
+        case 'testShieldOverlay':
           return true;
         case 'getPermissionsStatus':
           return <String, dynamic>{
             'usageAccess': false,
             'accessibility': false,
+            'overlay': false,
+            'batteryExempt': false,
             'dndPolicy': false,
             'notifications': true,
-            'blockedCount': 4,
+            'blockedCount': 0,
           };
         case 'getTodayScreenTime':
           return <String, dynamic>{
             'granted': false,
             'totalMinutes': 0,
+            'totalLaunches': 0,
             'apps': <dynamic>[],
           };
+        case 'getBlockedEventsLog':
+          return <dynamic>[];
         case 'getInstalledApps':
           return <dynamic>[];
         default:
@@ -48,6 +54,23 @@ void main() {
   tearDown(() {
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(channel, null);
+  });
+
+  test('Fresh launch starts completely clean with zero demo data', () async {
+    final store = AppStore();
+    await store.init();
+    expect(store.sessions, isEmpty);
+    expect(store.tasks, isEmpty);
+    expect(store.exams, isEmpty);
+    expect(store.decks, isEmpty);
+    expect(store.notes, isEmpty);
+    expect(store.habits, isEmpty);
+    expect(store.blockedApps, isEmpty);
+    expect(store.schedules, isEmpty);
+    expect(store.squadMembers, isEmpty);
+    expect(store.totalXp, 0);
+    expect(store.focusScorePercent, isNull);
+    store.dispose();
   });
 
   test('SM-2 flashcard review schedules intervals properly', () {
@@ -70,6 +93,25 @@ void main() {
     expect(again.intervalDays, 0);
   });
 
+  test('Offline squad sync code round-trips real progress cleanly', () {
+    final member = SquadMember(
+      id: 'u1',
+      name: 'Zara',
+      todayMinutes: 95,
+      totalMinutes: 420,
+      streak: 6,
+      xp: 980,
+      updatedAt: DateTime(2026, 12, 28, 10, 0),
+    );
+    final code = member.encodeSyncCode();
+    expect(code.startsWith('RCLM:'), isTrue);
+    final decoded = SquadMember.decodeSyncCode(code);
+    expect(decoded, isNotNull);
+    expect(decoded!.name, 'Zara');
+    expect(decoded.todayMinutes, 95);
+    expect(decoded.streak, 6);
+  });
+
   test('AppStore strict mode prevents early pause or stop', () async {
     final store = AppStore();
     await store.init();
@@ -88,7 +130,7 @@ void main() {
     store.dispose();
   });
 
-  testWidgets('Reclaim renders all 5 tabs cleanly at 360dp and 412dp widths', (tester) async {
+  testWidgets('Reclaim v2 renders all 5 tabs cleanly at 360dp and 412dp widths', (tester) async {
     for (final size in [const Size(360, 780), const Size(412, 915)]) {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1.0;
@@ -103,19 +145,19 @@ void main() {
         await tester.pumpAndSettle();
       }
 
-      // Open ambient sound mixer sheet
-      await tester.tap(find.byTooltip('Focus Sounds'));
+      // Confirm real Test Shield button & Usage Access empty state (no fake data)
+      await tester.tap(find.text('Shield'));
       await tester.pumpAndSettle();
-      expect(find.text('Focus Sound Mixer'), findsOneWidget);
-      await tester.tapAt(const Offset(20, 40));
-      await tester.pumpAndSettle();
-
-      // Switch to Forest Moss theme on Profile
-      await tester.tap(find.text('Profile'));
-      await tester.pumpAndSettle();
-      expect(find.text('Forest Moss'), findsOneWidget);
-      await tester.tap(find.text('Forest Moss'));
-      await tester.pumpAndSettle();
+      expect(find.text('Test Shield Overlay Now'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Usage Access Required'),
+        300,
+        scrollable: find.descendant(
+          of: find.byType(ListView).first,
+          matching: find.byType(Scrollable),
+        ).first,
+      );
+      expect(find.text('Usage Access Required'), findsOneWidget);
     }
 
     tester.view.resetPhysicalSize();

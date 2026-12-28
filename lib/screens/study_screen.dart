@@ -386,63 +386,77 @@ class _StudyScreenState extends State<StudyScreen> {
           ),
         ),
         const SizedBox(height: 16),
-        ...s.decks.map((deck) {
-          final sub = s.subjectById(deck.subjectId);
-          return SurfaceCard(
+        if (s.decks.isEmpty)
+          SurfaceCard(
             palette: p,
-            margin: const EdgeInsets.only(bottom: 12),
-            onTap: () => _openDeckStudyPlayer(context, deck),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Container(
-                      width: 10,
-                      height: 10,
-                      decoration: BoxDecoration(color: sub.color, shape: BoxShape.circle),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(deck.title, style: TextStyle(color: p.textPrimary, fontSize: 15.5, fontWeight: FontWeight.w700)),
-                    ),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: deck.dueCount > 0 ? p.secondarySoft : p.accentSoft,
-                        borderRadius: BorderRadius.circular(99),
-                      ),
-                      child: Text(
-                        deck.dueCount > 0 ? '${deck.dueCount} due' : 'Caught up',
-                        style: TextStyle(
-                          color: deck.dueCount > 0 ? p.secondary : p.accent,
-                          fontSize: 11.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Row(
-                  children: [
-                    Text('${deck.cards.length} cards • ${deck.masteredCount} mastered', style: TextStyle(color: p.textMuted, fontSize: 12)),
-                    const Spacer(),
-                    TextButton.icon(
-                      onPressed: () => _showAddCardDialog(context, deck.id),
-                      icon: const Icon(Icons.add_rounded, size: 16),
-                      label: const Text('Card'),
-                    ),
-                    IconButton(
-                      icon: Icon(Icons.delete_outline_rounded, color: p.textMuted, size: 18),
-                      onPressed: () => s.deleteDeck(deck.id),
-                    ),
-                  ],
-                ),
+                Icon(Icons.style_rounded, color: p.textMuted, size: 28),
+                const SizedBox(height: 8),
+                Text('No flashcard decks yet', style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 14)),
+                const SizedBox(height: 4),
+                Text('Tap + above to create your first SM-2 spaced repetition deck.', textAlign: TextAlign.center, style: TextStyle(color: p.textMuted, fontSize: 12)),
               ],
             ),
-          );
-        }),
+          )
+        else
+          ...s.decks.map((deck) {
+            final sub = s.subjectById(deck.subjectId);
+            return SurfaceCard(
+              palette: p,
+              margin: const EdgeInsets.only(bottom: 12),
+              onTap: () => _openDeckStudyPlayer(context, deck),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(
+                        width: 10,
+                        height: 10,
+                        decoration: BoxDecoration(color: sub.color, shape: BoxShape.circle),
+                      ),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(deck.title, style: TextStyle(color: p.textPrimary, fontSize: 15.5, fontWeight: FontWeight.w700)),
+                      ),
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: deck.dueCount > 0 ? p.secondarySoft : p.accentSoft,
+                          borderRadius: BorderRadius.circular(99),
+                        ),
+                        child: Text(
+                          deck.dueCount > 0 ? '${deck.dueCount} due' : 'Caught up',
+                          style: TextStyle(
+                            color: deck.dueCount > 0 ? p.secondary : p.accent,
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 10),
+                  Row(
+                    children: [
+                      Text('${deck.cards.length} cards • ${deck.masteredCount} mastered', style: TextStyle(color: p.textMuted, fontSize: 12)),
+                      const Spacer(),
+                      TextButton.icon(
+                        onPressed: () => _showAddCardDialog(context, deck.id),
+                        icon: const Icon(Icons.add_rounded, size: 16),
+                        label: const Text('Card'),
+                      ),
+                      IconButton(
+                        icon: Icon(Icons.delete_outline_rounded, color: p.textMuted, size: 18),
+                        onPressed: () => s.deleteDeck(deck.id),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            );
+          }),
       ],
     );
   }
@@ -475,53 +489,67 @@ class _StudyScreenState extends State<StudyScreen> {
           ),
         ),
         const SizedBox(height: 14),
-        ...filtered.map((note) {
-          final sub = s.subjectById(note.subjectId);
-          return SurfaceCard(
+        if (filtered.isEmpty)
+          SurfaceCard(
             palette: p,
-            margin: const EdgeInsets.only(bottom: 12),
-            onTap: () => _showNoteEditor(context, note),
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  children: [
-                    Container(width: 8, height: 8, decoration: BoxDecoration(color: sub.color, shape: BoxShape.circle)),
-                    const SizedBox(width: 7),
-                    Expanded(
-                      child: Text(note.title, style: TextStyle(color: p.textPrimary, fontSize: 15, fontWeight: FontWeight.w700)),
-                    ),
-                    GestureDetector(
-                      onTap: () => s.togglePinNote(note.id),
-                      child: Icon(
-                        note.pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
-                        size: 18,
-                        color: note.pinned ? p.secondary : p.textMuted,
-                      ),
-                    ),
-                    const SizedBox(width: 10),
-                    GestureDetector(
-                      onTap: () {
-                        Clipboard.setData(ClipboardData(text: '${note.title}\n\n${note.content}'));
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(content: Text('Note copied to clipboard')),
-                        );
-                      },
-                      child: Icon(Icons.copy_rounded, size: 17, color: p.textMuted),
-                    ),
-                  ],
-                ),
+                Icon(Icons.note_alt_outlined, color: p.textMuted, size: 28),
                 const SizedBox(height: 8),
-                Text(
-                  note.content,
-                  maxLines: 4,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(color: p.textSecondary, fontSize: 12.5, height: 1.45),
-                ),
+                Text('No notes yet', style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 14)),
+                const SizedBox(height: 4),
+                Text('Tap + above to save formulas, summaries, or quick revision sheets.', textAlign: TextAlign.center, style: TextStyle(color: p.textMuted, fontSize: 12)),
               ],
             ),
-          );
-        }),
+          )
+        else
+          ...filtered.map((note) {
+            final sub = s.subjectById(note.subjectId);
+            return SurfaceCard(
+              palette: p,
+              margin: const EdgeInsets.only(bottom: 12),
+              onTap: () => _showNoteEditor(context, note),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
+                    children: [
+                      Container(width: 8, height: 8, decoration: BoxDecoration(color: sub.color, shape: BoxShape.circle)),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Text(note.title, style: TextStyle(color: p.textPrimary, fontSize: 15, fontWeight: FontWeight.w700)),
+                      ),
+                      GestureDetector(
+                        onTap: () => s.togglePinNote(note.id),
+                        child: Icon(
+                          note.pinned ? Icons.push_pin_rounded : Icons.push_pin_outlined,
+                          size: 18,
+                          color: note.pinned ? p.secondary : p.textMuted,
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      GestureDetector(
+                        onTap: () {
+                          Clipboard.setData(ClipboardData(text: '${note.title}\n\n${note.content}'));
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            const SnackBar(content: Text('Note copied to clipboard')),
+                          );
+                        },
+                        child: Icon(Icons.copy_rounded, size: 17, color: p.textMuted),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    note.content,
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(color: p.textSecondary, fontSize: 12.5, height: 1.45),
+                  ),
+                ],
+              ),
+            );
+          }),
       ],
     );
   }
@@ -531,6 +559,26 @@ class _StudyScreenState extends State<StudyScreen> {
     final now = DateTime.now();
     final last7 = List.generate(7, (i) => now.subtract(Duration(days: 6 - i)));
     const dayLabels = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
+
+    if (s.habits.isEmpty) {
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(20, 4, 20, 110),
+        children: [
+          SurfaceCard(
+            palette: p,
+            child: Column(
+              children: [
+                Icon(Icons.track_changes_rounded, color: p.textMuted, size: 28),
+                const SizedBox(height: 8),
+                Text('No habits tracked yet', style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 14)),
+                const SizedBox(height: 4),
+                Text('Tap + above to track daily study routines & build streaks.', textAlign: TextAlign.center, style: TextStyle(color: p.textMuted, fontSize: 12)),
+              ],
+            ),
+          ),
+        ],
+      );
+    }
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 110),

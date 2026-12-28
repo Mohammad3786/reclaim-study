@@ -8,11 +8,15 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 
 /**
- * Foreground service that displays the active study countdown notification
- * and keeps user-requested Focus Shield state visible while studying.
+ * Dual-purpose foreground service:
+ * 1. Displays live ticking countdown notification (computed directly from epoch time!).
+ * 2. Runs a lightweight 1.2s UsageEvents foreground app watchdog so blocking & daily
+ *    quotas keep enforcing even if Accessibility is sluggish or paused by OEM skins.
  */
 class FocusTimerService : Service() {
 
@@ -20,6 +24,7 @@ class FocusTimerService : Service() {
         const val CHANNEL_ID = "reclaim_focus_timer"
         const val NOTIFICATION_ID = 4107
         const val ACTION_START_UPDATE = "com.reclaim.reclaim.TIMER_UPDATE"
+        const val ACTION_WATCHDOG = "com.reclaim.reclaim.WATCHDOG"
         const val ACTION_STOP = "com.reclaim.reclaim.TIMER_STOP"
         const val EXTRA_TITLE = "title"
         const val EXTRA_SUBTITLE = "subtitle"
@@ -32,6 +37,17 @@ class FocusTimerService : Service() {
                 putExtra(EXTRA_SUBTITLE, subtitle)
                 putExtra(EXTRA_STRICT, strict)
             }
+            launchService(context, intent)
+        }
+
+        fun startWatchdog(context: Context) {
+            val intent = Intent(context, FocusTimerService::class.java).apply {
+                action = ACTION_WATCHDOG
+            }
+            launchService(context, intent)
+        }
+
+        private fun launchService(context: Context, intent: Intent) {
             try {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                     context.startForegroundService(intent)
@@ -48,6 +64,74 @@ class FocusTimerService : Service() {
         }
     }
 
+    private val handler = Handler(Looper.getMainLooper())
+    private var lastTitle = "Reclaim Shield Active"
+    private var lastSubtitle = "Monitoring focus rules & daily quotas locally"
+    private var lastStrict = false
+    private var lastWatchdogBlockMs = 0L
+    private var lastNotifUpdateMs = 0L
+    private var runningLoop = false
+
+    private val watchdogRunnable = object : Runnable {
+        override fun run() {
+            if (!runningLoop) return
+            try {
+                val cfg = ShieldRuleEngine.getConfig(this@FocusTimerService)
+                val now = System.currentTimeMillis()
+                val focusActive = cfg != null && ShieldRuleEngine.isFocusSessionActive(cfg, now)
+                val strict = cfg != null && ShieldRuleEngine.isStrictActive(cfg, now)
+                val hasAny = ShieldRuleEngine.hasAnyActiveProtection(this@FocusTimerService)
+
+                if (!hasAny) {
+                    stopSelf()
+                    return
+                }
+
+                // Poll current foreground app via UsageEvents (backup engine to AccessibilityService)
+                if (UsageMonitor.hasUsagePermission(this@FocusTimerService)) {
+                    val fgPkg = UsageMonitor.getCurrentForegroundPackage(this@FocusTimerService)
+                    if (fgPkg != null && now - lastWatchdogBlockMs > 1800L) {
+                        val decision = ShieldRuleEngine.evaluateApp(this@FocusTimerService, fgPkg)
+                        if (decision.shouldBlock) {
+                            lastWatchdogBlockMs = now
+                            ShieldRuleEngine.recordBlockedEvent(
+                                this@FocusTimerService,
+                                decision.label,
+                                decision.reason
+                            )
+                            OverlayShieldManager.show(
+                                this@FocusTimerService,
+                                decision.label,
+                                decision.reason
+                            )
+                        }
+                    }
+                }
+
+                // Keep foreground notification accurate even when Flutter UI is closed
+                if (now - lastNotifUpdateMs >= 4000L && cfg != null) {
+                    lastNotifUpdateMs = now
+                    val notifTitle = if (focusActive) {
+                        "Focusing • ${ShieldRuleEngine.remainingLabel(cfg, now)}"
+                    } else {
+                        val sched = ShieldRuleEngine.activeScheduleName(cfg)
+                        if (sched != null) "Schedule • $sched" else "Reclaim Shield Active"
+                    }
+                    val notifSub = if (strict) {
+                        "Strict Mode locked • Distractions shielded"
+                    } else if (focusActive) {
+                        "Distractions shielded locally"
+                    } else {
+                        "${ShieldRuleEngine.getTodayBlockedCount(this@FocusTimerService)} blocked today • Quotas active"
+                    }
+                    val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+                    nm.notify(NOTIFICATION_ID, buildNotification(notifTitle, notifSub, strict))
+                }
+            } catch (_: Exception) {}
+            handler.postDelayed(this, 1200L)
+        }
+    }
+
     override fun onCreate() {
         super.onCreate()
         createChannel()
@@ -55,18 +139,45 @@ class FocusTimerService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
+            runningLoop = false
+            handler.removeCallbacks(watchdogRunnable)
+            if (ShieldRuleEngine.hasAnyActiveProtection(this)) {
+                // Keep quiet watchdog running for schedules/quotas/always-blocked rules
+                startForeground(
+                    NOTIFICATION_ID,
+                    buildNotification(
+                        "Reclaim Shield Active",
+                        "Monitoring schedules & app quotas locally",
+                        false
+                    )
+                )
+                runningLoop = true
+                handler.postDelayed(watchdogRunnable, 1500L)
+                return START_STICKY
+            }
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
             return START_NOT_STICKY
         }
 
-        val title = intent?.getStringExtra(EXTRA_TITLE) ?: "Reclaim Focus Session"
-        val subtitle = intent?.getStringExtra(EXTRA_SUBTITLE) ?: "Stay focused — distractions shielded"
-        val strict = intent?.getBooleanExtra(EXTRA_STRICT, false) ?: false
+        intent?.getStringExtra(EXTRA_TITLE)?.let { lastTitle = it }
+        intent?.getStringExtra(EXTRA_SUBTITLE)?.let { lastSubtitle = it }
+        if (intent?.hasExtra(EXTRA_STRICT) == true) {
+            lastStrict = intent.getBooleanExtra(EXTRA_STRICT, false)
+        }
 
-        val notification = buildNotification(title, subtitle, strict)
-        startForeground(NOTIFICATION_ID, notification)
+        startForeground(NOTIFICATION_ID, buildNotification(lastTitle, lastSubtitle, lastStrict))
+        if (!runningLoop) {
+            runningLoop = true
+            handler.postDelayed(watchdogRunnable, 1200L)
+        }
         return START_STICKY
+    }
+
+    override fun onDestroy() {
+        runningLoop = false
+        handler.removeCallbacks(watchdogRunnable)
+        super.onDestroy()
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
@@ -75,10 +186,10 @@ class FocusTimerService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Focus Timer",
+                "Focus Timer & Shield",
                 NotificationManager.IMPORTANCE_LOW
             ).apply {
-                description = "Ongoing countdown while a Reclaim focus session is running"
+                description = "Active focus countdown and background app shield watchdog"
                 setShowBadge(false)
             }
             val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager

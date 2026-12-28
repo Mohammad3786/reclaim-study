@@ -1,14 +1,13 @@
 package com.reclaim.reclaim
 
-import android.app.AppOpsManager
 import android.app.NotificationManager
-import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
+import android.net.Uri
 import android.os.Build
-import android.os.Process
+import android.os.PowerManager
 import android.provider.Settings
 import android.text.TextUtils
 import android.view.WindowManager
@@ -16,10 +15,19 @@ import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
-import java.util.Calendar
 
 class MainActivity : FlutterActivity() {
     private val channelName = "com.reclaim.study/native"
+
+    companion object {
+        private val POPULAR_SYSTEM_DISTRACTIONS = setOf(
+            "com.google.android.youtube",
+            "com.android.chrome",
+            "com.google.android.apps.youtube.music",
+            "com.sec.android.app.sbrowser",
+            "com.android.vending"
+        )
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -27,7 +35,7 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, channelName)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    // Persistent local JSON state storage
+                    // Atomic persistent local JSON state storage
                     "readState" -> {
                         try {
                             val file = File(filesDir, "reclaim_state.json")
@@ -36,7 +44,7 @@ class MainActivity : FlutterActivity() {
                             } else {
                                 result.success(null)
                             }
-                        } catch (e: Exception) {
+                        } catch (_: Exception) {
                             result.success(null)
                         }
                     }
@@ -44,24 +52,30 @@ class MainActivity : FlutterActivity() {
                     "writeState" -> {
                         try {
                             val payload = call.argument<String>("data") ?: ""
-                            val file = File(filesDir, "reclaim_state.json")
-                            file.writeText(payload, Charsets.UTF_8)
+                            val tmp = File(filesDir, "reclaim_state.json.tmp")
+                            val target = File(filesDir, "reclaim_state.json")
+                            tmp.writeText(payload, Charsets.UTF_8)
+                            if (!tmp.renameTo(target)) {
+                                target.writeText(payload, Charsets.UTF_8)
+                                tmp.delete()
+                            }
                             result.success(true)
-                        } catch (e: Exception) {
+                        } catch (_: Exception) {
                             result.success(false)
                         }
                     }
 
-                    // Permissions status
+                    // Full permissions status for reliable Android blocking
                     "getPermissionsStatus" -> {
-                        val prefs = getSharedPreferences(ReclaimBlockerService.PREFS_NAME, Context.MODE_PRIVATE)
                         result.success(
                             mapOf(
-                                "usageAccess" to hasUsageStatsPermission(),
+                                "usageAccess" to UsageMonitor.hasUsagePermission(this),
                                 "accessibility" to isAccessibilityServiceEnabled(),
+                                "overlay" to OverlayShieldManager.hasOverlayPermission(this),
+                                "batteryExempt" to isIgnoringBatteryOptimizations(),
                                 "dndPolicy" to isDndPolicyGranted(),
                                 "notifications" to areNotificationsEnabled(),
-                                "blockedCount" to prefs.getInt(ReclaimBlockerService.KEY_BLOCKED_COUNT, 0)
+                                "blockedCount" to ShieldRuleEngine.getTodayBlockedCount(this)
                             )
                         )
                     }
@@ -73,6 +87,33 @@ class MainActivity : FlutterActivity() {
 
                     "openAccessibilitySettings" -> {
                         openSettingsSafely(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
+                        result.success(true)
+                    }
+
+                    "openOverlaySettings" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            openSettingsSafely(
+                                Intent(
+                                    Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                                    Uri.parse("package:$packageName")
+                                )
+                            )
+                        }
+                        result.success(true)
+                    }
+
+                    "requestIgnoreBatteryOptimizations" -> {
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                            try {
+                                val intent = Intent(
+                                    Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                                    Uri.parse("package:$packageName")
+                                ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                startActivity(intent)
+                            } catch (_: Exception) {
+                                openSettingsSafely(Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS))
+                            }
+                        }
                         result.success(true)
                     }
 
@@ -90,11 +131,26 @@ class MainActivity : FlutterActivity() {
                                 putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
                             } else {
                                 action = Settings.ACTION_APPLICATION_DETAILS_SETTINGS
-                                data = android.net.Uri.parse("package:$packageName")
+                                data = Uri.parse("package:$packageName")
                             }
                         }
                         openSettingsSafely(intent)
                         result.success(true)
+                    }
+
+                    // Test real native blocking overlay immediately
+                    "testShieldOverlay" -> {
+                        OverlayShieldManager.show(
+                            context = this,
+                            label = "Test Shield",
+                            reason = "Overlay blocking is active on this device.",
+                            isTest = true
+                        )
+                        result.success(true)
+                    }
+
+                    "getBlockedEventsLog" -> {
+                        result.success(ShieldRuleEngine.getBlockedLog(this))
                     }
 
                     // Real Do Not Disturb toggle
@@ -116,11 +172,13 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
 
-                    // Update shield config for ReclaimBlockerService
+                    // Update shield config & ensure watchdog stays alive if protection rules exist
                     "updateShieldConfig" -> {
                         val json = call.argument<String>("configJson") ?: "{}"
-                        val prefs = getSharedPreferences(ReclaimBlockerService.PREFS_NAME, Context.MODE_PRIVATE)
-                        prefs.edit().putString(ReclaimBlockerService.KEY_CONFIG, json).apply()
+                        ShieldRuleEngine.saveConfig(this, json)
+                        if (ShieldRuleEngine.hasAnyActiveProtection(this)) {
+                            FocusTimerService.startWatchdog(this)
+                        }
                         result.success(true)
                     }
 
@@ -133,19 +191,23 @@ class MainActivity : FlutterActivity() {
                             val strict = call.argument<Boolean>("strict") ?: false
                             FocusTimerService.startOrUpdate(this, title, subtitle, strict)
                         } else {
-                            FocusTimerService.stop(this)
+                            if (ShieldRuleEngine.hasAnyActiveProtection(this)) {
+                                FocusTimerService.startWatchdog(this)
+                            } else {
+                                FocusTimerService.stop(this)
+                            }
                         }
                         result.success(true)
                     }
 
-                    // Real installed user apps list
+                    // Real installed apps sorted with user apps & common distractions first
                     "getInstalledApps" -> {
                         result.success(queryInstalledApps())
                     }
 
-                    // Real UsageStatsManager screen time stats for today
+                    // Real UsageEvents screen time & launch counts since local midnight
                     "getTodayScreenTime" -> {
-                        result.success(queryTodayUsageStats())
+                        result.success(UsageMonitor.queryTodayApps(this))
                     }
 
                     // Native procedural offline ambient audio mixer
@@ -159,7 +221,7 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
 
-                    // Android native Share sheet for JSON backups or study squad invites
+                    // Android native Share sheet
                     "shareText" -> {
                         val text = call.argument<String>("text") ?: ""
                         val title = call.argument<String>("title") ?: "Share"
@@ -196,26 +258,12 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun hasUsageStatsPermission(): Boolean {
-        return try {
-            val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
-            val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                appOps.unsafeCheckOpNoThrow(
-                    AppOpsManager.OPSTR_GET_USAGE_STATS,
-                    Process.myUid(),
-                    packageName
-                )
-            } else {
-                @Suppress("DEPRECATION")
-                appOps.checkOpNoThrow(
-                    AppOpsManager.OPSTR_GET_USAGE_STATS,
-                    Process.myUid(),
-                    packageName
-                )
-            }
-            mode == AppOpsManager.MODE_ALLOWED
-        } catch (_: Exception) {
-            false
+    private fun isIgnoringBatteryOptimizations(): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            val pm = getSystemService(Context.POWER_SERVICE) as PowerManager
+            pm.isIgnoringBatteryOptimizations(packageName)
+        } else {
+            true
         }
     }
 
@@ -287,7 +335,10 @@ class MainActivity : FlutterActivity() {
             } catch (_: Exception) {
                 pkg
             }
-            val isSystem = (ri.activityInfo.applicationInfo.flags and ApplicationInfo.FLAG_SYSTEM) != 0
+            val flags = ri.activityInfo.applicationInfo.flags
+            val isSystem = (flags and ApplicationInfo.FLAG_SYSTEM) != 0 &&
+                (flags and ApplicationInfo.FLAG_UPDATED_SYSTEM_APP) == 0 &&
+                !POPULAR_SYSTEM_DISTRACTIONS.contains(pkg)
             result.add(
                 mapOf(
                     "packageName" to pkg,
@@ -296,54 +347,11 @@ class MainActivity : FlutterActivity() {
                 )
             )
         }
-        return result.sortedBy { (it["appName"] as String).lowercase() }
-    }
-
-    private fun queryTodayUsageStats(): Map<String, Any> {
-        if (!hasUsageStatsPermission()) {
-            return mapOf("granted" to false, "totalMinutes" to 0, "apps" to emptyList<Map<String, Any>>())
-        }
-        return try {
-            val usm = getSystemService(Context.USAGE_STATS_SERVICE) as UsageStatsManager
-            val cal = Calendar.getInstance().apply {
-                set(Calendar.HOUR_OF_DAY, 0)
-                set(Calendar.MINUTE, 0)
-                set(Calendar.SECOND, 0)
-                set(Calendar.MILLISECOND, 0)
-            }
-            val start = cal.timeInMillis
-            val end = System.currentTimeMillis()
-            val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, start, end)
-            val pm = packageManager
-            val perPkg = mutableMapOf<String, Long>()
-
-            for (s in stats) {
-                if (s.totalTimeInForeground >= 60_000L && s.packageName != packageName) {
-                    perPkg[s.packageName] = (perPkg[s.packageName] ?: 0L) + s.totalTimeInForeground
-                }
-            }
-
-            val items = perPkg.entries
-                .sortedByDescending { it.value }
-                .take(15)
-                .map { (pkg, ms) ->
-                    val label = try {
-                        val info = pm.getApplicationInfo(pkg, 0)
-                        pm.getApplicationLabel(info).toString()
-                    } catch (_: Exception) {
-                        pkg.substringAfterLast('.')
-                    }
-                    mapOf(
-                        "packageName" to pkg,
-                        "appName" to label,
-                        "minutes" to (ms / 60_000L).toInt()
-                    )
-                }
-
-            val total = items.sumOf { (it["minutes"] as Int) }
-            mapOf("granted" to true, "totalMinutes" to total, "apps" to items)
-        } catch (_: Exception) {
-            mapOf("granted" to false, "totalMinutes" to 0, "apps" to emptyList<Map<String, Any>>())
-        }
+        return result.sortedWith(
+            compareBy<Map<String, Any>>(
+                { it["isSystem"] as Boolean },
+                { (it["appName"] as String).lowercase() }
+            )
+        )
     }
 }

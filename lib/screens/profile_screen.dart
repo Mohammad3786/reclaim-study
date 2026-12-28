@@ -272,13 +272,13 @@ class ProfileScreen extends StatelessWidget {
                 Divider(height: 1, color: p.border),
                 ListTile(
                   leading: Icon(Icons.restart_alt_rounded, color: p.danger),
-                  title: Text('Reset to Fresh Demo Data', style: TextStyle(color: p.danger, fontWeight: FontWeight.w600, fontSize: 14)),
+                  title: Text('Erase All Local Data', style: TextStyle(color: p.danger, fontWeight: FontWeight.w600, fontSize: 14)),
                   onTap: () {
                     showDialog(
                       context: context,
                       builder: (ctx) => AlertDialog(
-                        title: const Text('Reset Data?'),
-                        content: const Text('This restores starter sample sessions, tasks, decks, and notes.'),
+                        title: const Text('Erase All Data?'),
+                        content: const Text('This permanently clears your local sessions, tasks, decks, notes, habits, and shield rules.'),
                         actions: [
                           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
                           FilledButton(
@@ -287,7 +287,7 @@ class ProfileScreen extends StatelessWidget {
                               s.resetAllData();
                               Navigator.pop(ctx);
                             },
-                            child: const Text('Reset'),
+                            child: const Text('Erase'),
                           ),
                         ],
                       ),
@@ -313,9 +313,9 @@ class ProfileScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Reclaim v1.0.0', style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w800, fontSize: 14)),
+                      Text('Reclaim v2.0.0', style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w800, fontSize: 14)),
                       Text(
-                        'Zero subscriptions. Zero ads. Offline-first privacy — your data never leaves this device.',
+                        'Zero subscriptions. Zero ads. Zero demo data. 100% local on-device privacy.',
                         style: TextStyle(color: p.textMuted, fontSize: 11.5),
                       ),
                     ],

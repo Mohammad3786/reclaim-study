@@ -24,7 +24,7 @@ class SessionSummary {
 }
 
 class AppStore extends ChangeNotifier {
-  // Core persisted data
+  // Core persisted data (100% real user data — ZERO demo/fake entries!)
   AppSettings settings = const AppSettings();
   ShieldConfig shield = const ShieldConfig();
   List<SubjectTag> subjects = [];
@@ -36,14 +36,15 @@ class AppStore extends ChangeNotifier {
   List<StudyHabit> habits = [];
   List<BlockedAppRule> blockedApps = [];
   List<BlockSchedule> schedules = [];
+  List<SquadMember> squadMembers = [];
   int totalXp = 0;
 
   // Ambient sound mixer state
   Map<String, double> ambientVolumes = {
-    'rain': 0.55,
+    'rain': 0.5,
     'brown': 0.0,
     'wind': 0.0,
-    'lofi': 0.35,
+    'lofi': 0.3,
     'fire': 0.0,
     'gamma': 0.0,
   };
@@ -74,7 +75,9 @@ class AppStore extends ChangeNotifier {
   PermissionsStatus permissions = const PermissionsStatus();
   List<UsageStatItem> usageApps = [];
   int usageTotalMinutes = 0;
+  int usageTotalLaunches = 0;
   bool usageGranted = false;
+  List<BlockedEventItem> blockedLog = [];
   List<NativeAppInfo> installedApps = [];
   bool isLoaded = false;
 
@@ -114,10 +117,10 @@ class AppStore extends ChangeNotifier {
       try {
         _loadFromJson(jsonDecode(raw) as Map<String, dynamic>);
       } catch (_) {
-        _seedInitialData();
+        _initCleanState();
       }
     } else {
-      _seedInitialData();
+      _initCleanState();
     }
 
     selectedSubjectId ??= subjects.isNotEmpty ? subjects.first.id : null;
@@ -135,7 +138,9 @@ class AppStore extends ChangeNotifier {
     final usage = await NativeBridge.getTodayScreenTime();
     usageGranted = usage.granted;
     usageTotalMinutes = usage.totalMinutes;
+    usageTotalLaunches = usage.totalLaunches;
     usageApps = usage.apps;
+    blockedLog = await NativeBridge.getBlockedEventsLog();
     notifyListeners();
   }
 
@@ -146,14 +151,14 @@ class AppStore extends ChangeNotifier {
 
   void _scheduleSave() {
     _saveTimer?.cancel();
-    _saveTimer = Timer(const Duration(milliseconds: 350), () {
+    _saveTimer = Timer(const Duration(milliseconds: 300), () {
       NativeBridge.writeState(exportJson());
     });
   }
 
   String exportJson() {
     return jsonEncode({
-      'version': 1,
+      'version': 2,
       'settings': settings.toJson(),
       'shield': shield.toJson(),
       'subjects': subjects.map((e) => e.toJson()).toList(),
@@ -165,6 +170,7 @@ class AppStore extends ChangeNotifier {
       'habits': habits.map((e) => e.toJson()).toList(),
       'blockedApps': blockedApps.map((e) => e.toJson()).toList(),
       'schedules': schedules.map((e) => e.toJson()).toList(),
+      'squadMembers': squadMembers.map((e) => e.toJson()).toList(),
       'totalXp': totalXp,
       'ambientVolumes': ambientVolumes,
       'ambientMaster': ambientMaster,
@@ -218,309 +224,59 @@ class AppStore extends ChangeNotifier {
     schedules = ((j['schedules'] as List<dynamic>?) ?? [])
         .map((e) => BlockSchedule.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList();
+    squadMembers = ((j['squadMembers'] as List<dynamic>?) ?? [])
+        .map((e) => SquadMember.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
     totalXp = (j['totalXp'] as int?) ?? 0;
     if (j['ambientVolumes'] is Map) {
       final rawAmb = Map<String, dynamic>.from(j['ambientVolumes'] as Map);
       ambientVolumes = rawAmb.map((k, v) => MapEntry(k, (v as num).toDouble()));
     }
     ambientMaster = (j['ambientMaster'] as num?)?.toDouble() ?? 0.65;
-    if (subjects.isEmpty) _seedSubjects();
+    if (subjects.isEmpty) _defaultSubjects();
   }
 
   void resetAllData() {
     stopTimer(force: true);
-    _seedInitialData();
+    _initCleanState();
     _resetDurationForMode();
     _scheduleSave();
     _syncShieldToNative();
     notifyListeners();
   }
 
-  void _seedSubjects() {
+  void _defaultSubjects() {
     subjects = const [
       SubjectTag(id: 'math', name: 'Mathematics', colorValue: 0xFF34D399, iconKey: 'functions'),
       SubjectTag(id: 'phys', name: 'Physics', colorValue: 0xFF38BDF8, iconKey: 'bolt'),
       SubjectTag(id: 'chem', name: 'Chemistry', colorValue: 0xFFF5A623, iconKey: 'science'),
       SubjectTag(id: 'code', name: 'Coding', colorValue: 0xFFA78BFA, iconKey: 'code'),
       SubjectTag(id: 'bio', name: 'Biology', colorValue: 0xFF4ADE80, iconKey: 'eco'),
-      SubjectTag(id: 'eng', name: 'Literature', colorValue: 0xFFFB923C, iconKey: 'book'),
+      SubjectTag(id: 'eng', name: 'English', colorValue: 0xFFFB923C, iconKey: 'book'),
     ];
   }
 
-  void _seedInitialData() {
+  /// Starts completely empty — zero fabricated sessions, tasks, exams, notes,
+  /// habits, apps, schedules, or fake peers.
+  void _initCleanState() {
     settings = const AppSettings();
     shield = const ShieldConfig();
-    _seedSubjects();
-    final now = DateTime.now();
-
-    // Rich starter session history spanning 28 days so analytics/heatmaps look vibrant immediately
-    final rnd = Random(42);
+    _defaultSubjects();
     sessions = [];
-    final modePool = ['pomodoro', 'deepWork', 'pomodoro', 'custom'];
-    int idx = 0;
-    for (int d = 28; d >= 0; d--) {
-      final day = now.subtract(Duration(days: d));
-      if (d == 6 || d == 13 || d == 20) continue; // natural rest days
-      final count = d == 0 ? 2 : 1 + rnd.nextInt(3);
-      for (int c = 0; c < count; c++) {
-        final sub = subjects[(idx + c) % subjects.length];
-        final mins = d == 0
-            ? (c == 0 ? 45 : 25)
-            : [25, 30, 45, 50, 60][rnd.nextInt(5)];
-        final hour = [7, 9, 11, 15, 19, 21][rnd.nextInt(6)];
-        sessions.add(
-          FocusSession(
-            id: 'seed_$idx',
-            subjectId: sub.id,
-            mode: modePool[rnd.nextInt(modePool.length)],
-            durationMinutes: mins,
-            strictMode: rnd.nextBool(),
-            xpEarned: mins * 2 + 10,
-            completedAt: DateTime(day.year, day.month, day.day, hour, rnd.nextInt(50)),
-          ),
-        );
-        idx++;
-      }
-    }
-    totalXp = sessions.fold(0, (a, b) => a + b.xpEarned);
-
-    tasks = [
-      StudyTask(
-        id: 't1',
-        title: 'Solve 15 Definite Integration problems',
-        subjectId: 'math',
-        priority: 2,
-        estimatedPomodoros: 3,
-        completedPomodoros: 1,
-        dueDate: now,
-      ),
-      StudyTask(
-        id: 't2',
-        title: 'Revise Electrostatics Gauss Law derivations',
-        subjectId: 'phys',
-        priority: 2,
-        estimatedPomodoros: 2,
-        completedPomodoros: 0,
-        dueDate: now,
-      ),
-      StudyTask(
-        id: 't3',
-        title: 'Organic Reaction Mechanisms flashcards',
-        subjectId: 'chem',
-        priority: 1,
-        estimatedPomodoros: 2,
-        completedPomodoros: 1,
-        dueDate: now.add(const Duration(days: 1)),
-      ),
-      StudyTask(
-        id: 't4',
-        title: 'Implement Dijkstra & BFS practice set',
-        subjectId: 'code',
-        priority: 1,
-        estimatedPomodoros: 3,
-        completedPomodoros: 0,
-        dueDate: now.add(const Duration(days: 2)),
-      ),
-    ];
-
-    exams = [
-      ExamCountdown(
-        id: 'ex1',
-        title: 'Mid-Semester Finals',
-        examDate: now.add(const Duration(days: 18)),
-        progress: 0.62,
-        colorValue: 0xFF34D399,
-      ),
-      ExamCountdown(
-        id: 'ex2',
-        title: 'Competitive Mock Test',
-        examDate: now.add(const Duration(days: 42)),
-        progress: 0.41,
-        colorValue: 0xFFF5A623,
-      ),
-    ];
-
-    decks = [
-      FlashcardDeck(
-        id: 'd_phys',
-        title: 'Physics Core Formulas',
-        subjectId: 'phys',
-        cards: [
-          Flashcard(
-            id: 'fc1',
-            front: "Newton's Law of Gravitation",
-            back: 'F = G · (m₁ · m₂) / r²\nwhere G = 6.674 × 10⁻¹¹ N·m²/kg²',
-            nextReview: now.subtract(const Duration(hours: 2)),
-          ),
-          Flashcard(
-            id: 'fc2',
-            front: "Gauss's Law in Electrostatics",
-            back: '∮ E · dA = q_enclosed / ε₀\nNet electric flux depends only on enclosed charge.',
-            nextReview: now.subtract(const Duration(hours: 1)),
-          ),
-          Flashcard(
-            id: 'fc3',
-            front: 'De Broglie Wavelength',
-            back: 'λ = h / p = h / (m · v)\nLinks wave nature with momentum of any particle.',
-            nextReview: now.subtract(const Duration(minutes: 30)),
-          ),
-          Flashcard(
-            id: 'fc4',
-            front: 'Time Period of a Simple Pendulum',
-            back: 'T = 2π √(L / g)\nIndependent of mass for small oscillations.',
-            nextReview: now.add(const Duration(days: 2)),
-            reps: 2,
-            intervalDays: 4,
-          ),
-        ],
-      ),
-      FlashcardDeck(
-        id: 'd_math',
-        title: 'Calculus Identities',
-        subjectId: 'math',
-        cards: [
-          Flashcard(
-            id: 'fc5',
-            front: 'Integration by Parts (ILATE)',
-            back: '∫ u dv = u·v − ∫ v du\nChoose u in order: Inverse, Log, Algebraic, Trig, Exp.',
-            nextReview: now.subtract(const Duration(hours: 3)),
-          ),
-          Flashcard(
-            id: 'fc6',
-            front: 'King’s Property (Definite Integrals)',
-            back: '∫[a→b] f(x) dx = ∫[a→b] f(a + b − x) dx\nExtremely useful for trigonometric limits.',
-            nextReview: now.subtract(const Duration(minutes: 15)),
-          ),
-          Flashcard(
-            id: 'fc7',
-            front: 'Derivative of sin⁻¹(x)',
-            back: 'd/dx [sin⁻¹(x)] = 1 / √(1 − x²),  for |x| < 1',
-            nextReview: now.subtract(const Duration(minutes: 5)),
-          ),
-        ],
-      ),
-    ];
-
-    notes = [
-      StudyNote(
-        id: 'n1',
-        title: 'High-Yield Thermodynamics Laws',
-        subjectId: 'phys',
-        pinned: true,
-        updatedAt: now.subtract(const Duration(hours: 5)),
-        content:
-            '• 1st Law: ΔU = Q − W (energy conservation)\n• Isothermal (T const): W = nRT ln(V₂/V₁), ΔU = 0\n• Adiabatic (Q = 0): PVᵞ = const, TVᵞ⁻¹ = const\n• Carnot Efficiency: η = 1 − T_cold / T_hot',
-      ),
-      StudyNote(
-        id: 'n2',
-        title: 'Organic Named Reactions Cheat Sheet',
-        subjectId: 'chem',
-        updatedAt: now.subtract(const Duration(days: 1)),
-        content:
-            '• Aldol Condensation: α-H aldehyde/ketone + dil. NaOH → β-hydroxy carbonyl\n• Cannizzaro: No α-H aldehyde + conc. NaOH → alcohol + salt\n• Reimer-Tiemann: Phenol + CHCl₃/NaOH → salicylaldehyde',
-      ),
-      StudyNote(
-        id: 'n3',
-        title: 'Active Recall Study Loop',
-        subjectId: 'math',
-        updatedAt: now.subtract(const Duration(days: 2)),
-        content:
-            '1. Close the textbook and write everything you remember.\n2. Check gaps and highlight only the missing ideas.\n3. Turn weak spots into spaced repetition flashcards.\n4. Re-test after 1 day → 4 days → 10 days.',
-      ),
-    ];
-
-    habits = [
-      StudyHabit(
-        id: 'h1',
-        title: 'Zero Reels in first hour after waking',
-        targetLabel: 'Mindful start',
-        completedDates: List.generate(5, (i) => dateKey(now.subtract(Duration(days: i)))),
-      ),
-      StudyHabit(
-        id: 'h2',
-        title: 'Review due flashcards',
-        targetLabel: '10 min daily',
-        completedDates: [
-          dateKey(now.subtract(const Duration(days: 1))),
-          dateKey(now.subtract(const Duration(days: 2))),
-          dateKey(now.subtract(const Duration(days: 4))),
-        ],
-      ),
-      StudyHabit(
-        id: 'h3',
-        title: 'Solve 15 practice questions',
-        targetLabel: 'Active recall',
-        completedDates: [
-          dateKey(now),
-          dateKey(now.subtract(const Duration(days: 1))),
-          dateKey(now.subtract(const Duration(days: 2))),
-        ],
-      ),
-      StudyHabit(
-        id: 'h4',
-        title: 'Phone outside reach while sleeping',
-        targetLabel: '22:30 cutoff',
-        completedDates: [
-          dateKey(now.subtract(const Duration(days: 1))),
-          dateKey(now.subtract(const Duration(days: 3))),
-        ],
-      ),
-    ];
-
-    blockedApps = const [
-      BlockedAppRule(
-        packageName: 'com.instagram.android',
-        appName: 'Instagram',
-        dailyLimitMinutes: 25,
-        blockDuringFocus: true,
-      ),
-      BlockedAppRule(
-        packageName: 'com.google.android.youtube',
-        appName: 'YouTube',
-        dailyLimitMinutes: 45,
-        blockDuringFocus: false,
-      ),
-      BlockedAppRule(
-        packageName: 'com.snapchat.android',
-        appName: 'Snapchat',
-        dailyLimitMinutes: 15,
-        blockDuringFocus: true,
-      ),
-      BlockedAppRule(
-        packageName: 'com.reddit.frontpage',
-        appName: 'Reddit',
-        dailyLimitMinutes: 20,
-        blockDuringFocus: true,
-      ),
-      BlockedAppRule(
-        packageName: 'com.zhiliaoapp.musically',
-        appName: 'TikTok',
-        dailyLimitMinutes: 15,
-        blockDuringFocus: true,
-      ),
-    ];
-
-    schedules = const [
-      BlockSchedule(
-        id: 'sc1',
-        name: 'Morning Deep Work',
-        startMinutes: 7 * 60,
-        endMinutes: 10 * 60,
-        weekdays: [1, 2, 3, 4, 5, 6],
-        enabled: true,
-      ),
-      BlockSchedule(
-        id: 'sc2',
-        name: 'Night Wind-Down',
-        startMinutes: 22 * 60 + 30,
-        endMinutes: 6 * 60 + 30,
-        weekdays: [1, 2, 3, 4, 5, 6, 7],
-        enabled: true,
-      ),
-    ];
+    tasks = [];
+    exams = [];
+    decks = [];
+    notes = [];
+    habits = [];
+    blockedApps = [];
+    schedules = [];
+    squadMembers = [];
+    totalXp = 0;
+    selectedSubjectId = subjects.first.id;
+    linkedTaskId = null;
   }
 
-  // ---- Computed Analytics ----
+  // ---- Computed Real Analytics ----
 
   int get todayFocusMinutes => focusMinutesOnDate(DateTime.now());
 
@@ -543,6 +299,7 @@ class AppStore extends ChangeNotifier {
   int get totalFocusMinutes => sessions.fold(0, (a, b) => a + b.durationMinutes);
 
   int get currentStreak {
+    if (sessions.isEmpty) return 0;
     final now = DateTime.now();
     int streak = 0;
     for (int i = 0; i < 365; i++) {
@@ -564,7 +321,7 @@ class AppStore extends ChangeNotifier {
     final now = DateTime.now();
     int best = 0;
     int run = 0;
-    for (int i = 180; i >= 0; i--) {
+    for (int i = 365; i >= 0; i--) {
       if (daySet.contains(dateKey(now.subtract(Duration(days: i))))) {
         run++;
         if (run > best) best = run;
@@ -588,12 +345,17 @@ class AppStore extends ChangeNotifier {
     return 'Starter Peak';
   }
 
-  int get focusScorePercent {
+  /// Real Focus Score computed ONLY when Usage Access is granted (no fake baseline!).
+  int? get focusScorePercent {
+    if (!usageGranted) return null;
     final study = todayFocusMinutes;
-    final distracted = usageGranted ? usageTotalMinutes : 85;
-    if (study + distracted == 0) return 100;
-    return ((study / (study + distracted)) * 100).round().clamp(0, 100);
+    final screen = usageTotalMinutes;
+    if (study + screen == 0) return null;
+    return ((study / (study + screen)) * 100).round().clamp(0, 100);
   }
+
+  int get dailyGoalPercent =>
+      settings.dailyGoalMinutes == 0 ? 0 : ((todayFocusMinutes / settings.dailyGoalMinutes) * 100).round().clamp(0, 999);
 
   int get totalDueFlashcards => decks.fold(0, (a, d) => a + d.dueCount);
 
@@ -610,7 +372,6 @@ class AppStore extends ChangeNotifier {
   }
 
   List<int> get peakHourBuckets {
-    // 6 buckets: 5-8, 8-11, 11-14, 14-17, 17-20, 20-24
     final buckets = List<int>.filled(6, 0);
     for (final s in sessions) {
       final h = s.completedAt.hour;
@@ -674,10 +435,13 @@ class AppStore extends ChangeNotifier {
       AchievementBadge(
         id: 'a5',
         title: 'Reels Slayer',
-        desc: 'Enable Instagram & Shorts shields',
+        desc: 'Enable Accessibility + Reels & Shorts shield',
         icon: Icons.shield_rounded,
-        unlocked: shield.blockInstagramReels && shield.blockYoutubeShorts,
-        progress: ((shield.blockInstagramReels ? 1 : 0) + (shield.blockYoutubeShorts ? 1 : 0)) / 2,
+        unlocked: permissions.accessibility && shield.blockInstagramReels && shield.blockYoutubeShorts,
+        progress: ((permissions.accessibility ? 1 : 0) +
+                (shield.blockInstagramReels ? 1 : 0) +
+                (shield.blockYoutubeShorts ? 1 : 0)) /
+            3,
       ),
       AchievementBadge(
         id: 'a6',
@@ -706,71 +470,54 @@ class AppStore extends ChangeNotifier {
     ];
   }
 
-  List<StudyRoom> get studyRooms {
-    final you = PeerMember(
-      name: '${settings.userName} (You)',
-      todayMinutes: todayFocusMinutes,
-      streak: currentStreak,
-      studyingNow: isRunning && timerPhase == TimerPhase.focus,
-      isYou: true,
-    );
+  // ---- Real Local Study Squad Sync Codes (Zero fake peers!) ----
 
-    List<PeerMember> sortPeers(List<PeerMember> base) {
-      final list = [...base, you]..sort((a, b) => b.todayMinutes.compareTo(a.todayMinutes));
-      return list;
+  SquadMember get mySquadCard => SquadMember(
+        id: 'me_${settings.userName.toLowerCase().replaceAll(RegExp(r'\s+'), '_')}',
+        name: settings.userName,
+        todayMinutes: todayFocusMinutes,
+        totalMinutes: totalFocusMinutes,
+        streak: currentStreak,
+        xp: totalXp,
+        updatedAt: DateTime.now(),
+      );
+
+  String generateMySyncCode() => mySquadCard.encodeSyncCode();
+
+  bool importFriendSyncCode(String raw) {
+    final member = SquadMember.decodeSyncCode(raw);
+    if (member == null) return false;
+    final idx = squadMembers.indexWhere((m) => m.id == member.id || m.name.toLowerCase() == member.name.toLowerCase());
+    if (idx >= 0) {
+      squadMembers[idx] = member;
+    } else {
+      squadMembers.add(member);
     }
+    _scheduleSave();
+    notifyListeners();
+    return true;
+  }
 
-    return [
-      StudyRoom(
-        id: 'jee_warriors',
-        name: 'JEE & NEET Peak',
-        description: 'Daily mocks, PCM/PCB sprints & zero Reels.',
-        code: 'PEAK-2027',
-        colorValue: 0xFF34D399,
-        peers: sortPeers(const [
-          PeerMember(name: 'Aarav S.', todayMinutes: 215, streak: 19, studyingNow: true),
-          PeerMember(name: 'Ananya K.', todayMinutes: 170, streak: 14, studyingNow: true),
-          PeerMember(name: 'Rohan M.', todayMinutes: 130, streak: 9),
-          PeerMember(name: 'Diya P.', todayMinutes: 95, streak: 6, studyingNow: true),
-          PeerMember(name: 'Kabir R.', todayMinutes: 60, streak: 4),
-        ]),
-      ),
-      StudyRoom(
-        id: 'cs_coding',
-        name: 'Deep Code & DSA',
-        description: '90-min deep work blocks, systems & algorithms.',
-        code: 'FLOW-DSA',
-        colorValue: 0xFF38BDF8,
-        peers: sortPeers(const [
-          PeerMember(name: 'Meera T.', todayMinutes: 195, streak: 22, studyingNow: true),
-          PeerMember(name: 'Vikram D.', todayMinutes: 145, streak: 11),
-          PeerMember(name: 'Sana J.', todayMinutes: 110, streak: 8, studyingNow: true),
-          PeerMember(name: 'Dev N.', todayMinutes: 50, streak: 3),
-        ]),
-      ),
-      StudyRoom(
-        id: 'boards_grind',
-        name: 'Boards & Finals Squad',
-        description: 'Revision sheets, NCERT mastery & early mornings.',
-        code: 'EXAM-WIN',
-        colorValue: 0xFFF5A623,
-        peers: sortPeers(const [
-          PeerMember(name: 'Ishita V.', todayMinutes: 165, streak: 16, studyingNow: true),
-          PeerMember(name: 'Arjun B.', todayMinutes: 120, streak: 7),
-          PeerMember(name: 'Naina G.', todayMinutes: 80, streak: 5),
-        ]),
-      ),
-    ];
+  void removeSquadMember(String id) {
+    squadMembers.removeWhere((m) => m.id == id);
+    _scheduleSave();
+    notifyListeners();
+  }
+
+  List<SquadMember> get rankedSquad {
+    final list = [mySquadCard, ...squadMembers]
+      ..sort((a, b) => b.todayMinutes.compareTo(a.todayMinutes));
+    return list;
   }
 
   String get dailyNudge {
-    if (isRunning && strictMode) return 'Strict Mode locked — stay with the problem in front of you.';
-    if (isRunning && timerPhase == TimerPhase.focus) return 'Phone down, breath steady. You are building deep flow.';
-    if (isRunning) return 'Rest your eyes, sip water, skip the scroll.';
+    if (isRunning && strictMode) return 'Strict Mode locked — distractions blocked until timer hits zero.';
+    if (isRunning && timerPhase == TimerPhase.focus) return 'Deep focus running. Keep the phone face-down.';
+    if (isRunning) return 'Rest your eyes, sip water, avoid short videos.';
+    if (sessions.isEmpty) return 'Fresh start — complete your first real focus session today.';
     final rem = settings.dailyGoalMinutes - todayFocusMinutes;
     if (rem <= 0) return 'Daily goal crushed! Every extra minute is pure mastery.';
-    if (todayFocusMinutes == 0) return 'One focused 25-min sprint breaks the inertia.';
-    return '${formatMinutes(rem)} left to hit today’s goal. Keep the flame lit.';
+    return '${formatMinutes(rem)} left to hit today’s goal. Keep the streak alive.';
   }
 
   // ---- Timer Engine ----
@@ -842,7 +589,7 @@ class AppStore extends ChangeNotifier {
   }
 
   void toggleStrictMode(bool value) {
-    if (isRunning && strictMode && !value) return; // cannot weaken active Strict Mode
+    if (isRunning && strictMode && !value) return;
     strictMode = value;
     _haptic();
     _syncShieldToNative();
@@ -857,9 +604,7 @@ class AppStore extends ChangeNotifier {
     if (timerMode == TimerMode.stopwatch) {
       _stopwatchStart = DateTime.now();
     } else {
-      if (!isPaused) {
-        if (remainingSeconds <= 0) _resetDurationForMode();
-      }
+      if (!isPaused && remainingSeconds <= 0) _resetDurationForMode();
       _sessionTargetEnd = DateTime.now().add(Duration(seconds: remainingSeconds));
     }
 
@@ -870,8 +615,7 @@ class AppStore extends ChangeNotifier {
       NativeBridge.setDndEnabled(true);
     }
     if (settings.autoPlayAmbient && timerPhase == TimerPhase.focus) {
-      final hasVol = ambientVolumes.values.any((v) => v > 0.01);
-      if (hasVol) {
+      if (ambientVolumes.values.any((v) => v > 0.01)) {
         ambientPlaying = true;
         _pushAmbientToNative();
       }
@@ -899,6 +643,7 @@ class AppStore extends ChangeNotifier {
       ambientPlaying = false;
       _pushAmbientToNative();
     }
+    _syncShieldToNative();
     _updateNotification();
     notifyListeners();
   }
@@ -934,7 +679,6 @@ class AppStore extends ChangeNotifier {
         final mins = max(1, (totalDurationSeconds / 60).round());
         _completeFocusSession(mins);
       } else {
-        // Break finished
         _clearTimerState();
         timerPhase = TimerPhase.focus;
         _resetDurationForMode();
@@ -946,7 +690,6 @@ class AppStore extends ChangeNotifier {
 
     remainingSeconds = left;
     if (remainingSeconds % 5 == 0) _updateNotification();
-    if (remainingSeconds % 15 == 0) _syncShieldToNative();
     notifyListeners();
   }
 
@@ -1062,9 +805,7 @@ class AppStore extends ChangeNotifier {
 
   void setAmbientVolume(String key, double volume) {
     ambientVolumes[key] = volume.clamp(0.0, 1.0);
-    if (volume > 0.01 && !ambientPlaying) {
-      ambientPlaying = true;
-    }
+    if (volume > 0.01 && !ambientPlaying) ambientPlaying = true;
     _pushAmbientToNative();
     _scheduleSave();
     notifyListeners();
@@ -1109,12 +850,10 @@ class AppStore extends ChangeNotifier {
     );
   }
 
-  // ---- Shield & Blocker Controls ----
+  // ---- Shield & Blocker Sync (Native Kotlin RuleEngine) ----
 
   Future<void> _syncShieldToNative() async {
-    final now = DateTime.now();
-    final scheduleActive = schedules.any((s) => s.isActiveNow(now));
-    final focusActive = isRunning && timerPhase == TimerPhase.focus;
+    final focusActive = isRunning && !isPaused && timerPhase == TimerPhase.focus;
     final blockedPkgs = blockedApps
         .where((a) => a.blockDuringFocus || a.alwaysBlocked)
         .map((a) => a.packageName)
@@ -1123,15 +862,20 @@ class AppStore extends ChangeNotifier {
         .where((a) => a.alwaysBlocked)
         .map((a) => a.packageName)
         .toList();
+    final quotas = blockedApps
+        .where((a) => a.dailyLimitMinutes > 0)
+        .map((a) => {'packageName': a.packageName, 'dailyLimitMinutes': a.dailyLimitMinutes})
+        .toList();
+
     await NativeBridge.updateShieldConfig({
       'sessionActive': focusActive,
+      'isStopwatch': timerMode == TimerMode.stopwatch,
+      'sessionEndEpochMs': _sessionTargetEnd?.millisecondsSinceEpoch ?? 0,
       'strictMode': strictMode && focusActive,
-      'scheduleActive': scheduleActive,
-      'remainingText': timerMode == TimerMode.stopwatch
-          ? formatClock(stopwatchElapsedSeconds)
-          : formatClock(remainingSeconds),
       'blockedPackages': blockedPkgs,
       'alwaysBlockedPackages': alwaysPkgs,
+      'appQuotas': quotas,
+      'schedules': schedules.map((s) => s.toJson()).toList(),
       'blockedSites': shield.blockedSites,
       'blockInstagramReels': shield.blockInstagramReels,
       'blockYoutubeShorts': shield.blockYoutubeShorts,
@@ -1222,7 +966,7 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ---- Study CRUD (Tasks, Exams, Flashcards, Notes, Habits, Subjects) ----
+  // ---- Study CRUD ----
 
   void addTask(StudyTask task) {
     tasks.insert(0, task);
@@ -1390,7 +1134,7 @@ class AppStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  // ---- Settings & Rooms ----
+  // ---- Settings ----
 
   void updateSettings(AppSettings updated) {
     final prevGoal = settings.pomodoroMinutes;
@@ -1402,14 +1146,6 @@ class AppStore extends ChangeNotifier {
     if (prevKeep != updated.keepScreenOn) {
       NativeBridge.setKeepScreenOn(updated.keepScreenOn);
     }
-    _scheduleSave();
-    notifyListeners();
-  }
-
-  void selectRoom(String id) {
-    final joined = Set<String>.from(settings.joinedRoomIds)..add(id);
-    settings = settings.copyWith(activeRoomId: id, joinedRoomIds: joined.toList());
-    _haptic();
     _scheduleSave();
     notifyListeners();
   }

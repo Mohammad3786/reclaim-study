@@ -13,11 +13,26 @@ class ShieldScreen extends StatefulWidget {
   State<ShieldScreen> createState() => _ShieldScreenState();
 }
 
-class _ShieldScreenState extends State<ShieldScreen> {
+class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     widget.store.refreshNativeStatus();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Auto-refresh permissions & live usage the instant user returns from Android Settings!
+    if (state == AppLifecycleState.resumed) {
+      widget.store.refreshNativeStatus();
+    }
   }
 
   @override
@@ -25,8 +40,11 @@ class _ShieldScreenState extends State<ShieldScreen> {
     final s = widget.store;
     final p = s.palette;
     final perm = s.permissions;
+    final coreReady = perm.accessibility && perm.overlay && perm.usageAccess;
     final readyCount = (perm.accessibility ? 1 : 0) +
+        (perm.overlay ? 1 : 0) +
         (perm.usageAccess ? 1 : 0) +
+        (perm.batteryExempt ? 1 : 0) +
         (perm.dndPolicy ? 1 : 0) +
         (perm.notifications ? 1 : 0);
 
@@ -42,7 +60,7 @@ class _ShieldScreenState extends State<ShieldScreen> {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('Shield', style: TextStyle(color: p.textPrimary, fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: -0.6)),
-                    Text('Block Reels, Shorts, apps & distracting sites', style: TextStyle(color: p.textMuted, fontSize: 12.5)),
+                    Text('Dual-engine native blocker • Zero data leaves device', style: TextStyle(color: p.textMuted, fontSize: 12.5)),
                   ],
                 ),
               ),
@@ -56,10 +74,10 @@ class _ShieldScreenState extends State<ShieldScreen> {
 
           const SizedBox(height: 16),
 
-          // Shield Readiness Banner (shows real Android permission status)
+          // Shield Readiness Card — all 6 real Android permissions + Test Shield button
           SurfaceCard(
             palette: p,
-            borderColor: readyCount >= 2 ? p.accent.withValues(alpha: 0.45) : p.secondary.withValues(alpha: 0.45),
+            borderColor: coreReady ? p.accent.withValues(alpha: 0.45) : p.secondary.withValues(alpha: 0.55),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -68,12 +86,12 @@ class _ShieldScreenState extends State<ShieldScreen> {
                     Container(
                       padding: const EdgeInsets.all(9),
                       decoration: BoxDecoration(
-                        color: readyCount >= 2 ? p.accentSoft : p.secondarySoft,
+                        color: coreReady ? p.accentSoft : p.secondarySoft,
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Icon(
-                        readyCount >= 2 ? Icons.verified_user_rounded : Icons.security_rounded,
-                        color: readyCount >= 2 ? p.accent : p.secondary,
+                        coreReady ? Icons.verified_user_rounded : Icons.security_rounded,
+                        color: coreReady ? p.accent : p.secondary,
                         size: 20,
                       ),
                     ),
@@ -83,13 +101,13 @@ class _ShieldScreenState extends State<ShieldScreen> {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            readyCount == 4 ? 'Full Native Shield Ready' : 'Enable Android Shield ($readyCount/4)',
+                            coreReady ? 'Blocking Engine Active ($readyCount/6)' : 'Required Setup ($readyCount/6)',
                             style: TextStyle(color: p.textPrimary, fontSize: 14.5, fontWeight: FontWeight.w700),
                           ),
                           Text(
-                            perm.blockedCount > 0
-                                ? '${perm.blockedCount} distractions stopped locally'
-                                : 'All rules run 100% locally — zero data leaves device',
+                            coreReady
+                                ? '${perm.blockedCount} distraction(s) stopped today'
+                                : 'Grant Accessibility, Overlay & Usage Access so apps actually block',
                             style: TextStyle(color: p.textMuted, fontSize: 11.5),
                           ),
                         ],
@@ -103,42 +121,66 @@ class _ShieldScreenState extends State<ShieldScreen> {
                   runSpacing: 8,
                   children: [
                     _PermChip(
-                      label: 'App & Reels Blocker',
+                      label: 'Accessibility*',
                       granted: perm.accessibility,
                       palette: p,
-                      onTap: () async {
-                        await NativeBridge.openAccessibilitySettings();
-                        Future.delayed(const Duration(seconds: 1), s.refreshNativeStatus);
-                      },
+                      onTap: () => NativeBridge.openAccessibilitySettings(),
                     ),
                     _PermChip(
-                      label: 'Usage Access',
+                      label: 'Overlay Shield*',
+                      granted: perm.overlay,
+                      palette: p,
+                      onTap: () => NativeBridge.openOverlaySettings(),
+                    ),
+                    _PermChip(
+                      label: 'Usage Access*',
                       granted: perm.usageAccess,
                       palette: p,
-                      onTap: () async {
-                        await NativeBridge.openUsageSettings();
-                        Future.delayed(const Duration(seconds: 1), s.refreshNativeStatus);
-                      },
+                      onTap: () => NativeBridge.openUsageSettings(),
+                    ),
+                    _PermChip(
+                      label: 'No Battery Kill',
+                      granted: perm.batteryExempt,
+                      palette: p,
+                      onTap: () => NativeBridge.requestIgnoreBatteryOptimizations(),
                     ),
                     _PermChip(
                       label: 'Do Not Disturb',
                       granted: perm.dndPolicy,
                       palette: p,
-                      onTap: () async {
-                        await NativeBridge.openDndSettings();
-                        Future.delayed(const Duration(seconds: 1), s.refreshNativeStatus);
-                      },
+                      onTap: () => NativeBridge.openDndSettings(),
                     ),
                     _PermChip(
                       label: 'Notifications',
                       granted: perm.notifications,
                       palette: p,
-                      onTap: () async {
-                        await NativeBridge.openNotificationSettings();
-                        Future.delayed(const Duration(seconds: 1), s.refreshNativeStatus);
-                      },
+                      onTap: () => NativeBridge.openNotificationSettings(),
                     ),
                   ],
+                ),
+                const SizedBox(height: 14),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: p.accent,
+                      side: BorderSide(color: p.accent.withValues(alpha: 0.45)),
+                      padding: const EdgeInsets.symmetric(vertical: 11),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+                    ),
+                    onPressed: () async {
+                      await NativeBridge.testShieldOverlay();
+                      if (!perm.overlay && context.mounted) {
+                        ScaffoldMessenger.of(context).showSnackBar(
+                          const SnackBar(
+                            content: Text('Tip: Enable Overlay Shield above so blocking works over any app on Android 10–16.'),
+                          ),
+                        );
+                      }
+                    },
+                    icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                    label: const Text('Test Shield Overlay Now', style: TextStyle(fontWeight: FontWeight.w700)),
+                  ),
                 ),
               ],
             ),
@@ -175,7 +217,7 @@ class _ShieldScreenState extends State<ShieldScreen> {
                   palette: p,
                   icon: Icons.school_rounded,
                   title: 'YouTube Study Mode',
-                  subtitle: '${s.shield.youtubeWhitelist.length} study channels whitelisted',
+                  subtitle: '${s.shield.youtubeWhitelist.length} study channels allowed during focus',
                   value: s.shield.youtubeStudyMode,
                   onChanged: (v) => s.updateShield(s.shield.copyWith(youtubeStudyMode: v)),
                 ),
@@ -240,15 +282,31 @@ class _ShieldScreenState extends State<ShieldScreen> {
 
           SurfaceCard(
             palette: p,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
             child: s.blockedApps.isEmpty
                 ? Padding(
                     padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: Text('No apps blocked yet. Tap + Add App to pick distracting apps.', style: TextStyle(color: p.textMuted)),
+                    child: Column(
+                      children: [
+                        Icon(Icons.apps_rounded, color: p.textMuted, size: 28),
+                        const SizedBox(height: 8),
+                        Text(
+                          'No apps selected yet',
+                          style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 14),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Tap + Add App to pick real apps installed on your phone and set daily quotas or focus locks.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: p.textMuted, fontSize: 12),
+                        ),
+                      ],
+                    ),
                   )
                 : Column(
                     children: List.generate(s.blockedApps.length, (i) {
                       final rule = s.blockedApps[i];
+                      final liveStat = s.usageApps.where((u) => u.packageName == rule.packageName).firstOrNull;
                       return Column(
                         children: [
                           if (i > 0) Divider(height: 1, color: p.border),
@@ -276,7 +334,7 @@ class _ShieldScreenState extends State<ShieldScreen> {
                                     children: [
                                       Text(rule.appName, style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600, fontSize: 14)),
                                       Text(
-                                        'Limit ${rule.dailyLimitMinutes}m/day • ${rule.alwaysBlocked ? 'Always blocked' : 'Blocked in focus'}',
+                                        '${liveStat != null ? 'Used ${liveStat.minutes}m / ' : 'Quota '}${rule.dailyLimitMinutes}m • ${rule.alwaysBlocked ? 'Always blocked' : 'Focus & schedules'}',
                                         style: TextStyle(color: p.textMuted, fontSize: 11.5),
                                       ),
                                     ],
@@ -304,38 +362,47 @@ class _ShieldScreenState extends State<ShieldScreen> {
           ),
           const SizedBox(height: 10),
 
-          ...s.schedules.map((sc) => SurfaceCard(
-                palette: p,
-                margin: const EdgeInsets.only(bottom: 10),
-                padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(sc.name, style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 14)),
-                          const SizedBox(height: 3),
-                          Text(
-                            '${sc.timeRangeLabel} • ${_daysLabel(sc.weekdays)}',
-                            style: TextStyle(color: p.textMuted, fontSize: 12, fontFeatures: TabularText.features),
-                          ),
-                        ],
+          if (s.schedules.isEmpty)
+            SurfaceCard(
+              palette: p,
+              child: Text(
+                'No schedules yet. Create repeating study or bedtime blocks (runs automatically even when Reclaim is closed).',
+                style: TextStyle(color: p.textMuted, fontSize: 12.5),
+              ),
+            )
+          else
+            ...s.schedules.map((sc) => SurfaceCard(
+                  palette: p,
+                  margin: const EdgeInsets.only(bottom: 10),
+                  padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 12),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(sc.name, style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 14)),
+                            const SizedBox(height: 3),
+                            Text(
+                              '${sc.timeRangeLabel} • ${_daysLabel(sc.weekdays)}',
+                              style: TextStyle(color: p.textMuted, fontSize: 12, fontFeatures: TabularText.features),
+                            ),
+                          ],
+                        ),
                       ),
-                    ),
-                    IconButton(
-                      onPressed: () => s.deleteSchedule(sc.id),
-                      icon: Icon(Icons.delete_outline_rounded, color: p.textMuted, size: 19),
-                    ),
-                    Switch(
-                      value: sc.enabled,
-                      onChanged: (_) => s.toggleSchedule(sc.id),
-                    ),
-                  ],
-                ),
-              )),
+                      IconButton(
+                        onPressed: () => s.deleteSchedule(sc.id),
+                        icon: Icon(Icons.delete_outline_rounded, color: p.textMuted, size: 19),
+                      ),
+                      Switch(
+                        value: sc.enabled,
+                        onChanged: (_) => s.toggleSchedule(sc.id),
+                      ),
+                    ],
+                  ),
+                )),
 
-          const SizedBox(height: 12),
+          const SizedBox(height: 16),
           SectionHeader(
             title: 'Distracting Websites',
             actionLabel: '+ Add Site',
@@ -352,7 +419,7 @@ class _ShieldScreenState extends State<ShieldScreen> {
                   children: [
                     Expanded(
                       child: Text(
-                        'Block sites in Chrome, Brave, Firefox & Edge during focus',
+                        'Blocks domains in Chrome, Brave, Firefox, Edge, Opera, DuckDuckGo & Samsung Internet',
                         style: TextStyle(color: p.textSecondary, fontSize: 12.5),
                       ),
                     ),
@@ -382,32 +449,100 @@ class _ShieldScreenState extends State<ShieldScreen> {
           SectionHeader(
             title: "Today's Screen Time",
             palette: p,
-            actionLabel: s.usageGranted ? 'Live Data' : 'Grant Access',
-            onAction: s.usageGranted
-                ? null
-                : () async {
-                    await NativeBridge.openUsageSettings();
-                    Future.delayed(const Duration(seconds: 1), s.refreshNativeStatus);
-                  },
+            actionLabel: s.usageGranted ? 'Live Usage' : 'Enable',
+            onAction: s.usageGranted ? null : () => NativeBridge.openUsageSettings(),
           ),
           const SizedBox(height: 10),
-          _buildScreenTimeCard(p, s),
+          _buildRealScreenTimeCard(p, s),
+
+          if (s.blockedLog.isNotEmpty) ...[
+            const SizedBox(height: 20),
+            SectionHeader(title: 'Recently Blocked', palette: p),
+            const SizedBox(height: 10),
+            SurfaceCard(
+              palette: p,
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+              child: Column(
+                children: s.blockedLog.take(6).map((item) => Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 7),
+                      child: Row(
+                        children: [
+                          Icon(Icons.block_rounded, color: p.secondary, size: 16),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(item.label, style: TextStyle(color: p.textPrimary, fontSize: 13, fontWeight: FontWeight.w600)),
+                                Text(item.reason, style: TextStyle(color: p.textMuted, fontSize: 11)),
+                              ],
+                            ),
+                          ),
+                          Text(
+                            '${item.timestamp.hour.toString().padLeft(2, '0')}:${item.timestamp.minute.toString().padLeft(2, '0')}',
+                            style: TextStyle(color: p.textMuted, fontSize: 11, fontFeatures: TabularText.features),
+                          ),
+                        ],
+                      ),
+                    )).toList(),
+              ),
+            ),
+          ],
         ],
       ),
     );
   }
 
-  Widget _buildScreenTimeCard(ReclaimPalette p, AppStore s) {
-    final items = s.usageGranted && s.usageApps.isNotEmpty
-        ? s.usageApps.take(5).toList()
-        : const [
-            UsageStatItem(packageName: 'com.instagram.android', appName: 'Instagram', minutes: 34),
-            UsageStatItem(packageName: 'com.google.android.youtube', appName: 'YouTube', minutes: 48),
-            UsageStatItem(packageName: 'com.whatsapp', appName: 'WhatsApp', minutes: 21),
-            UsageStatItem(packageName: 'com.android.chrome', appName: 'Chrome', minutes: 19),
-          ];
-    final maxM = items.map((e) => e.minutes).fold(1, (a, b) => a > b ? a : b);
-    final total = s.usageGranted ? s.usageTotalMinutes : items.fold(0, (a, b) => a + b.minutes);
+  Widget _buildRealScreenTimeCard(ReclaimPalette p, AppStore s) {
+    if (!s.usageGranted) {
+      return SurfaceCard(
+        palette: p,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
+              children: [
+                Icon(Icons.bar_chart_rounded, color: p.secondary, size: 22),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    'Usage Access Required',
+                    style: TextStyle(color: p.textPrimary, fontSize: 14.5, fontWeight: FontWeight.w700),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              'Grant Usage Access to see your real phone screen time, app launches, and enforce daily app quotas. No placeholder numbers are ever shown.',
+              style: TextStyle(color: p.textMuted, fontSize: 12.5, height: 1.4),
+            ),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton(
+                style: FilledButton.styleFrom(
+                  backgroundColor: p.accent,
+                  foregroundColor: p.isDark ? const Color(0xFF07110E) : Colors.white,
+                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+                ),
+                onPressed: () => NativeBridge.openUsageSettings(),
+                child: const Text('Grant Usage Access', style: TextStyle(fontWeight: FontWeight.w700)),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (s.usageApps.isEmpty) {
+      return SurfaceCard(
+        palette: p,
+        child: Text('Usage Access is active! No foreground app usage recorded yet today.', style: TextStyle(color: p.textMuted, fontSize: 12.5)),
+      );
+    }
+
+    final maxM = s.usageApps.map((e) => e.minutes).fold(1, (a, b) => a > b ? a : b);
 
     return SurfaceCard(
       palette: p,
@@ -417,7 +552,7 @@ class _ShieldScreenState extends State<ShieldScreen> {
           Row(
             children: [
               Text(
-                formatMinutes(total),
+                formatMinutes(s.usageTotalMinutes),
                 style: TextStyle(
                   color: p.textPrimary,
                   fontSize: 24,
@@ -425,38 +560,36 @@ class _ShieldScreenState extends State<ShieldScreen> {
                   fontFeatures: TabularText.features,
                 ),
               ),
-              const SizedBox(width: 8),
+              const SizedBox(width: 10),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
-                decoration: BoxDecoration(
-                  color: s.usageGranted ? p.accentSoft : p.secondarySoft,
-                  borderRadius: BorderRadius.circular(99),
-                ),
+                decoration: BoxDecoration(color: p.accentSoft, borderRadius: BorderRadius.circular(99)),
                 child: Text(
-                  s.usageGranted ? 'LIVE ANDROID' : 'PREVIEW DATA',
-                  style: TextStyle(
-                    color: s.usageGranted ? p.accent : p.secondary,
-                    fontSize: 9.5,
-                    fontWeight: FontWeight.w700,
-                  ),
+                  '${s.usageTotalLaunches} opens',
+                  style: TextStyle(color: p.accent, fontSize: 10.5, fontWeight: FontWeight.w700),
                 ),
               ),
             ],
           ),
-          if (!s.usageGranted) ...[
-            const SizedBox(height: 4),
-            Text('Enable Usage Access above to track real phone screen time.', style: TextStyle(color: p.textMuted, fontSize: 11.5)),
-          ],
           const SizedBox(height: 14),
-          ...items.map((item) => Padding(
+          ...s.usageApps.take(8).map((item) => Padding(
                 padding: const EdgeInsets.only(bottom: 10),
                 child: Column(
                   children: [
                     Row(
                       children: [
-                        Text(item.appName, style: TextStyle(color: p.textPrimary, fontSize: 13, fontWeight: FontWeight.w600)),
-                        const Spacer(),
-                        Text(formatMinutes(item.minutes), style: TextStyle(color: p.textSecondary, fontSize: 12, fontFeatures: TabularText.features)),
+                        Expanded(
+                          child: Text(
+                            item.appName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(color: p.textPrimary, fontSize: 13, fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                        Text(
+                          '${formatMinutes(item.minutes)} • ${item.launches}x',
+                          style: TextStyle(color: p.textSecondary, fontSize: 11.5, fontFeatures: TabularText.features),
+                        ),
                       ],
                     ),
                     const SizedBox(height: 5),
@@ -489,57 +622,83 @@ class _ShieldScreenState extends State<ShieldScreen> {
     await s.loadInstalledApps();
     if (!context.mounted) return;
     final p = s.palette;
-    final fallback = const [
-      NativeAppInfo(packageName: 'com.instagram.android', appName: 'Instagram', isSystem: false),
-      NativeAppInfo(packageName: 'com.google.android.youtube', appName: 'YouTube', isSystem: false),
-      NativeAppInfo(packageName: 'com.snapchat.android', appName: 'Snapchat', isSystem: false),
-      NativeAppInfo(packageName: 'com.facebook.katana', appName: 'Facebook', isSystem: false),
-      NativeAppInfo(packageName: 'com.twitter.android', appName: 'X (Twitter)', isSystem: false),
-      NativeAppInfo(packageName: 'com.reddit.frontpage', appName: 'Reddit', isSystem: false),
-      NativeAppInfo(packageName: 'com.netflix.mediaclient', appName: 'Netflix', isSystem: false),
-      NativeAppInfo(packageName: 'com.discord', appName: 'Discord', isSystem: false),
-    ];
-    final apps = s.installedApps.isNotEmpty ? s.installedApps : fallback;
+    String search = '';
 
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (ctx) => DraggableScrollableSheet(
-        expand: false,
-        initialChildSize: 0.72,
-        builder: (ctx, scrollCtrl) => AnimatedBuilder(
-          animation: s,
-          builder: (ctx, _) => Column(
-            children: [
-              Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
-                child: Row(
-                  children: [
-                    Text('Select Apps to Block', style: TextStyle(color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w700)),
-                    const Spacer(),
-                    Text('${s.blockedApps.length} selected', style: TextStyle(color: p.accent, fontSize: 12.5, fontWeight: FontWeight.w600)),
-                  ],
-                ),
-              ),
-              Expanded(
-                child: ListView.builder(
-                  controller: scrollCtrl,
-                  itemCount: apps.length,
-                  itemBuilder: (_, i) {
-                    final app = apps[i];
-                    final isBlocked = s.blockedApps.any((b) => b.packageName == app.packageName);
-                    return CheckboxListTile(
-                      value: isBlocked,
-                      activeColor: p.accent,
-                      title: Text(app.appName, style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600)),
-                      subtitle: Text(app.packageName, style: TextStyle(color: p.textMuted, fontSize: 11)),
-                      onChanged: (_) => s.toggleBlockedApp(app.packageName, app.appName),
-                    );
-                  },
-                ),
-              ),
-            ],
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheet) => DraggableScrollableSheet(
+          expand: false,
+          initialChildSize: 0.78,
+          builder: (ctx, scrollCtrl) => AnimatedBuilder(
+            animation: s,
+            builder: (ctx, _) {
+              final allApps = s.installedApps;
+              final filtered = allApps.where((a) {
+                if (search.trim().isEmpty) return true;
+                final q = search.toLowerCase();
+                return a.appName.toLowerCase().contains(q) || a.packageName.toLowerCase().contains(q);
+              }).toList();
+
+              return Column(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                    child: Row(
+                      children: [
+                        Text('Select Installed Apps', style: TextStyle(color: p.textPrimary, fontSize: 18, fontWeight: FontWeight.w700)),
+                        const Spacer(),
+                        Text('${s.blockedApps.length} blocked', style: TextStyle(color: p.accent, fontSize: 12.5, fontWeight: FontWeight.w600)),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+                    child: TextField(
+                      onChanged: (v) => setSheet(() => search = v),
+                      decoration: InputDecoration(
+                        hintText: 'Search installed apps...',
+                        prefixIcon: Icon(Icons.search_rounded, color: p.textMuted, size: 20),
+                        filled: true,
+                        fillColor: p.surfaceAlt,
+                        contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                        border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: allApps.isEmpty
+                        ? Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(24),
+                              child: Text(
+                                'No installed launcher apps detected on this device/preview.',
+                                textAlign: TextAlign.center,
+                                style: TextStyle(color: p.textMuted),
+                              ),
+                            ),
+                          )
+                        : ListView.builder(
+                            controller: scrollCtrl,
+                            itemCount: filtered.length,
+                            itemBuilder: (_, i) {
+                              final app = filtered[i];
+                              final isBlocked = s.blockedApps.any((b) => b.packageName == app.packageName);
+                              return CheckboxListTile(
+                                value: isBlocked,
+                                activeColor: p.accent,
+                                title: Text(app.appName, style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600)),
+                                subtitle: Text(app.packageName, style: TextStyle(color: p.textMuted, fontSize: 11)),
+                                onChanged: (_) => s.toggleBlockedApp(app.packageName, app.appName),
+                              );
+                            },
+                          ),
+                  ),
+                ],
+              );
+            },
           ),
         ),
       ),
@@ -567,21 +726,21 @@ class _ShieldScreenState extends State<ShieldScreen> {
               const SizedBox(height: 12),
               Row(
                 children: [
-                  Text('Daily Limit', style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600)),
+                  Text('Daily Quota', style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600)),
                   const Spacer(),
-                  Text('${limit}m / day', style: TextStyle(color: p.accent, fontWeight: FontWeight.w700, fontFeatures: TabularText.features)),
+                  Text(limit == 0 ? 'Off' : '${limit}m / day', style: TextStyle(color: p.accent, fontWeight: FontWeight.w700, fontFeatures: TabularText.features)),
                 ],
               ),
               Slider(
                 value: limit.toDouble(),
-                min: 5,
+                min: 0,
                 max: 180,
-                divisions: 35,
+                divisions: 36,
                 onChanged: (v) => setD(() => limit = v.round()),
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Block during Focus Sessions'),
+                title: const Text('Block during Focus & Schedules'),
                 value: focusBlock,
                 onChanged: (v) => setD(() => focusBlock = v),
               ),
@@ -635,6 +794,8 @@ class _ShieldScreenState extends State<ShieldScreen> {
     final nameCtrl = TextEditingController();
     TimeOfDay start = const TimeOfDay(hour: 16, minute: 0);
     TimeOfDay end = const TimeOfDay(hour: 19, minute: 0);
+    final selectedDays = <int>{1, 2, 3, 4, 5, 6, 7};
+    const dayLetters = ['M', 'T', 'W', 'T', 'F', 'S', 'S'];
 
     showDialog(
       context: context,
@@ -677,6 +838,40 @@ class _ShieldScreenState extends State<ShieldScreen> {
                   ),
                 ],
               ),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: List.generate(7, (i) {
+                  final d = i + 1;
+                  final on = selectedDays.contains(d);
+                  return GestureDetector(
+                    onTap: () => setD(() {
+                      if (on && selectedDays.length > 1) {
+                        selectedDays.remove(d);
+                      } else {
+                        selectedDays.add(d);
+                      }
+                    }),
+                    child: Container(
+                      width: 30,
+                      height: 30,
+                      alignment: Alignment.center,
+                      decoration: BoxDecoration(
+                        color: on ? p.accent : p.surfaceAlt,
+                        borderRadius: BorderRadius.circular(8),
+                      ),
+                      child: Text(
+                        dayLetters[i],
+                        style: TextStyle(
+                          color: on ? (p.isDark ? const Color(0xFF07110E) : Colors.white) : p.textMuted,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  );
+                }),
+              ),
             ],
           ),
           actions: [
@@ -688,7 +883,7 @@ class _ShieldScreenState extends State<ShieldScreen> {
                   name: nameCtrl.text.trim().isEmpty ? 'Study Block' : nameCtrl.text.trim(),
                   startMinutes: start.hour * 60 + start.minute,
                   endMinutes: end.hour * 60 + end.minute,
-                  weekdays: const [1, 2, 3, 4, 5, 6, 7],
+                  weekdays: selectedDays.toList()..sort(),
                 ));
                 Navigator.pop(ctx);
               },
