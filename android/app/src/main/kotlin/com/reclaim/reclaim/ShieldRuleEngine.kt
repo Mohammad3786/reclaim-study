@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.Calendar
+import java.util.regex.Pattern
 
 data class BlockDecision(
     val shouldBlock: Boolean,
@@ -14,12 +15,13 @@ data class BlockDecision(
 )
 
 /**
- * Single source of truth on the native Android side for:
- * - Epoch-based active Focus / Strict Mode sessions (survives Flutter UI kill & reboot)
- * - Live schedule evaluation (no stale booleans!)
- * - Always-blocked apps & Daily App Quota enforcement
- * - Reels / Shorts / Spotlight / FB Reels & Website rules
- * - Real blocked distraction counters & recent log
+ * Single source of truth on native Android for:
+ * - Epoch-based Focus / Strict Mode sessions
+ * - Instant Quick Lock (timed or until turned off)
+ * - Live schedule evaluation (including class auto-focus schedules)
+ * - Always-blocked apps & Daily App Quotas (UsageEvents)
+ * - Always-on or focus-only Website Blocking with clean domain matching
+ * - Live Accessibility diagnostic heartbeat (proves blocker is alive!)
  */
 object ShieldRuleEngine {
     const val PREFS_NAME = "reclaim_shield_prefs"
@@ -27,6 +29,24 @@ object ShieldRuleEngine {
     const val KEY_BLOCKED_COUNT = "blocked_distractions_count"
     const val KEY_BLOCKED_DATE = "blocked_count_date"
     const val KEY_BLOCK_LOG = "blocked_events_log"
+
+    @Volatile
+    var serviceConnected: Boolean = false
+    @Volatile
+    var lastHeartbeatMs: Long = 0L
+    @Volatile
+    var lastSeenPackage: String = ""
+    @Volatile
+    var lastUrlDetected: String = ""
+    @Volatile
+    var watchdogRunning: Boolean = false
+    @Volatile
+    var lastError: String = ""
+
+    private val DOMAIN_REGEX = Pattern.compile(
+        "(?:https?://)?(?:www\\.|m\\.|mobile\\.)?([a-z0-9-]+(?:\\.[a-z0-9-]+)+)(/[^\\s]*)?",
+        Pattern.CASE_INSENSITIVE
+    )
 
     private fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -44,11 +64,35 @@ object ShieldRuleEngine {
         }
     }
 
+    fun isQuickBlockActive(cfg: JSONObject, nowMs: Long = System.currentTimeMillis()): Boolean {
+        val until = cfg.optLong("quickBlockUntilEpochMs", 0L)
+        if (until == -1L) return true // Until turned off manually
+        return until > nowMs
+    }
+
+    fun quickBlockRemainingLabel(cfg: JSONObject, nowMs: Long = System.currentTimeMillis()): String {
+        val until = cfg.optLong("quickBlockUntilEpochMs", 0L)
+        if (until == -1L) return "Quick Lock (Until Off)"
+        if (until <= nowMs) return ""
+        val totalSec = ((until - nowMs) / 1000L).coerceAtLeast(0L)
+        val h = totalSec / 3600L
+        val m = (totalSec % 3600L) / 60L
+        val s = totalSec % 60L
+        return if (h > 0) String.format("Quick Lock • %dh %02dm left", h, m)
+        else String.format("Quick Lock • %02d:%02d left", m, s)
+    }
+
     fun hasAnyActiveProtection(context: Context): Boolean {
         val cfg = getConfig(context) ?: return false
-        if (isFocusSessionActive(cfg)) return true
+        val now = System.currentTimeMillis()
+        if (isFocusSessionActive(cfg, now)) return true
+        if (isQuickBlockActive(cfg, now)) return true
         val always = cfg.optJSONArray("alwaysBlockedPackages")
         if (always != null && always.length() > 0) return true
+        if (cfg.optBoolean("siteBlockingEnabled", false) && cfg.optBoolean("siteBlockingAlways", true)) {
+            val sites = cfg.optJSONArray("blockedSites")
+            if (sites != null && sites.length() > 0) return true
+        }
         val schedules = cfg.optJSONArray("schedules")
         if (schedules != null) {
             for (i in 0 until schedules.length()) {
@@ -81,24 +125,24 @@ object ShieldRuleEngine {
     }
 
     fun remainingLabel(cfg: JSONObject, nowMs: Long = System.currentTimeMillis()): String {
-        val isStopwatch = cfg.optBoolean("isStopwatch", false)
-        if (isStopwatch) return "Stopwatch focus running"
-        val endEpoch = cfg.optLong("sessionEndEpochMs", 0L)
-        if (endEpoch <= nowMs) return "Focus session"
-        val totalSec = ((endEpoch - nowMs) / 1000L).coerceAtLeast(0L)
-        val h = totalSec / 3600L
-        val m = (totalSec % 3600L) / 60L
-        val s = totalSec % 60L
-        return if (h > 0) {
-            String.format("%d:%02d:%02d left", h, m, s)
-        } else {
-            String.format("%02d:%02d left", m, s)
+        if (isFocusSessionActive(cfg, nowMs)) {
+            val isStopwatch = cfg.optBoolean("isStopwatch", false)
+            if (isStopwatch) return "Stopwatch focus running"
+            val endEpoch = cfg.optLong("sessionEndEpochMs", 0L)
+            if (endEpoch <= nowMs) return "Focus session"
+            val totalSec = ((endEpoch - nowMs) / 1000L).coerceAtLeast(0L)
+            val h = totalSec / 3600L
+            val m = (totalSec % 3600L) / 60L
+            val s = totalSec % 60L
+            return if (h > 0) String.format("%d:%02d:%02d left", h, m, s)
+            else String.format("%02d:%02d left", m, s)
         }
+        if (isQuickBlockActive(cfg, nowMs)) return quickBlockRemainingLabel(cfg, nowMs)
+        return activeScheduleName(cfg) ?: "Shield rule active"
     }
 
     fun activeScheduleName(cfg: JSONObject, nowCal: Calendar = Calendar.getInstance()): String? {
         val arr = cfg.optJSONArray("schedules") ?: return null
-        // Android Calendar: SUN=1, MON=2..SAT=7 -> Convert to Dart ISO: MON=1..SUN=7
         val dow = nowCal.get(Calendar.DAY_OF_WEEK)
         val isoDay = if (dow == Calendar.SUNDAY) 7 else dow - 1
         val nowMins = nowCal.get(Calendar.HOUR_OF_DAY) * 60 + nowCal.get(Calendar.MINUTE)
@@ -117,12 +161,69 @@ object ShieldRuleEngine {
             if (!matchesDay) continue
             val start = s.optInt("startMinutes", 0)
             val end = s.optInt("endMinutes", 0)
-            val inRange = if (start <= end) {
-                nowMins in start until end
-            } else {
-                nowMins >= start || nowMins < end
-            }
+            val inRange = if (start <= end) nowMins in start until end
+            else nowMins >= start || nowMins < end
             if (inRange) return s.optString("name", "Scheduled Study Block")
+        }
+        return null
+    }
+
+    fun shouldEnforceWebsites(cfg: JSONObject, nowMs: Long = System.currentTimeMillis()): Boolean {
+        if (!cfg.optBoolean("siteBlockingEnabled", true)) return false
+        if (cfg.optBoolean("siteBlockingAlways", true)) return true
+        return isFocusSessionActive(cfg, nowMs) ||
+            isQuickBlockActive(cfg, nowMs) ||
+            activeScheduleName(cfg) != null
+    }
+
+    /**
+     * Checks if extracted browser URL bar text matches any blocked domain or short-video path.
+     * Returns matched rule label (e.g., "instagram.com" or "youtube.com/shorts"), or null.
+     */
+    fun matchBlockedUrl(rawUrlText: String, cfg: JSONObject): String? {
+        val trimmed = rawUrlText.trim().lowercase()
+        if (trimmed.isEmpty() || trimmed.contains(' ')) return null // skip Google search sentences!
+        if (!trimmed.contains('.')) return null
+
+        val matcher = DOMAIN_REGEX.matcher(trimmed)
+        if (!matcher.find()) return null
+        val host = matcher.group(1)?.lowercase() ?: return null
+        val path = matcher.group(2)?.lowercase() ?: ""
+
+        // Check short-video paths inside browser (Reels/Shorts even if main domain allowed)
+        if (cfg.optBoolean("blockYoutubeShorts", true) &&
+            (host == "youtube.com" || host.endsWith(".youtube.com")) &&
+            path.startsWith("/shorts")
+        ) {
+            return "youtube.com/shorts"
+        }
+        if (cfg.optBoolean("blockInstagramReels", true) &&
+            (host == "instagram.com" || host.endsWith(".instagram.com")) &&
+            (path.startsWith("/reels") || path.startsWith("/reel/"))
+        ) {
+            return "instagram.com/reels"
+        }
+        if (cfg.optBoolean("blockFacebookReels", true) &&
+            (host == "facebook.com" || host.endsWith(".facebook.com")) &&
+            (path.startsWith("/reel") || path.startsWith("/reels"))
+        ) {
+            return "facebook.com/reels"
+        }
+
+        val blockedSites = jsonArrayToSet(cfg.optJSONArray("blockedSites"))
+        for (rawRule in blockedSites) {
+            val clean = rawRule.trim().lowercase()
+                .removePrefix("https://")
+                .removePrefix("http://")
+                .removePrefix("www.")
+                .removePrefix("m.")
+                .trimEnd('/')
+            if (clean.isEmpty()) continue
+            val ruleHost = clean.substringBefore('/')
+            val rulePath = if (clean.contains('/')) "/" + clean.substringAfter('/') else ""
+            val hostMatch = host == ruleHost || host.endsWith(".$ruleHost")
+            val pathMatch = rulePath.isEmpty() || path.startsWith(rulePath)
+            if (hostMatch && pathMatch) return clean
         }
         return null
     }
@@ -130,8 +231,10 @@ object ShieldRuleEngine {
     fun evaluateApp(context: Context, pkg: String): BlockDecision {
         if (pkg == context.packageName ||
             pkg == "com.android.systemui" ||
+            pkg == "android" ||
             pkg.contains("launcher", ignoreCase = true) ||
-            pkg.contains("inputmethod", ignoreCase = true)
+            pkg.contains("inputmethod", ignoreCase = true) ||
+            pkg.contains("permissioncontroller", ignoreCase = true)
         ) {
             return BlockDecision(false)
         }
@@ -139,6 +242,7 @@ object ShieldRuleEngine {
         val cfg = getConfig(context) ?: return BlockDecision(false)
         val nowMs = System.currentTimeMillis()
         val focusActive = isFocusSessionActive(cfg, nowMs)
+        val quickActive = isQuickBlockActive(cfg, nowMs)
         val strict = isStrictActive(cfg, nowMs)
         val schedName = activeScheduleName(cfg)
 
@@ -156,7 +260,17 @@ object ShieldRuleEngine {
             )
         }
 
-        // 2. Focus session or active schedule block
+        // 2. Instant Quick Lock blocks all selected distracting apps immediately!
+        if (quickActive && focusPkgs.contains(pkg)) {
+            return BlockDecision(
+                shouldBlock = true,
+                label = label,
+                reason = quickBlockRemainingLabel(cfg, nowMs),
+                strictLock = strict
+            )
+        }
+
+        // 3. Focus session
         if (focusActive && focusPkgs.contains(pkg)) {
             val rem = remainingLabel(cfg, nowMs)
             return BlockDecision(
@@ -167,6 +281,7 @@ object ShieldRuleEngine {
             )
         }
 
+        // 4. Live schedule (including Class Timetable auto-block!)
         if (schedName != null && focusPkgs.contains(pkg)) {
             return BlockDecision(
                 shouldBlock = true,
@@ -176,7 +291,7 @@ object ShieldRuleEngine {
             )
         }
 
-        // 3. Real Daily App Quota check via UsageMonitor
+        // 5. Real Daily App Quota check via UsageMonitor
         val quotas = cfg.optJSONArray("appQuotas")
         if (quotas != null) {
             for (i in 0 until quotas.length()) {
@@ -218,7 +333,7 @@ object ShieldRuleEngine {
         }
         val updated = JSONArray().apply {
             put(entry)
-            for (i in 0 until logArr.length().coerceAtMost(29)) {
+            for (i in 0 until logArr.length().coerceAtMost(39)) {
                 put(logArr.get(i))
             }
         }

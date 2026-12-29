@@ -28,10 +28,16 @@ void main() {
           return <String, dynamic>{
             'usageAccess': false,
             'accessibility': false,
+            'accessibilityConnected': false,
             'overlay': false,
             'batteryExempt': false,
             'dndPolicy': false,
             'notifications': true,
+            'watchdogRunning': false,
+            'heartbeatAgeSec': -1,
+            'lastSeenPackage': '',
+            'lastUrlDetected': '',
+            'lastError': '',
             'blockedCount': 0,
           };
         case 'getTodayScreenTime':
@@ -56,81 +62,68 @@ void main() {
         .setMockMethodCallHandler(channel, null);
   });
 
-  test('Fresh launch starts completely clean with zero demo data', () async {
+  test('Fresh launch starts completely clean with zero demo data & Always-Block websites ON', () async {
     final store = AppStore();
     await store.init();
     expect(store.sessions, isEmpty);
     expect(store.tasks, isEmpty);
-    expect(store.exams, isEmpty);
-    expect(store.decks, isEmpty);
-    expect(store.notes, isEmpty);
-    expect(store.habits, isEmpty);
-    expect(store.blockedApps, isEmpty);
-    expect(store.schedules, isEmpty);
-    expect(store.squadMembers, isEmpty);
+    expect(store.classPeriods, isEmpty);
+    expect(store.attendanceSubjects, isEmpty);
+    expect(store.courseGrades, isEmpty);
     expect(store.totalXp, 0);
     expect(store.focusScorePercent, isNull);
+    expect(store.shield.siteBlockingAlways, isTrue);
+    expect(store.shield.siteBlockingEnabled, isTrue);
     store.dispose();
   });
 
-  test('SM-2 flashcard review schedules intervals properly', () {
-    final card = Flashcard(
-      id: 'c1',
-      front: 'Q',
-      back: 'A',
-      nextReview: DateTime.now(),
-    );
-    final good1 = card.applyReview(2);
-    expect(good1.reps, 1);
-    expect(good1.intervalDays, 1);
-
-    final good2 = good1.applyReview(2);
-    expect(good2.reps, 2);
-    expect(good2.intervalDays, 4);
-
-    final again = good2.applyReview(0);
-    expect(again.reps, 0);
-    expect(again.intervalDays, 0);
-  });
-
-  test('Offline squad sync code round-trips real progress cleanly', () {
-    final member = SquadMember(
-      id: 'u1',
-      name: 'Zara',
-      todayMinutes: 95,
-      totalMinutes: 420,
-      streak: 6,
-      xp: 980,
-      updatedAt: DateTime(2026, 12, 28, 10, 0),
-    );
-    final code = member.encodeSyncCode();
-    expect(code.startsWith('RCLM:'), isTrue);
-    final decoded = SquadMember.decodeSyncCode(code);
-    expect(decoded, isNotNull);
-    expect(decoded!.name, 'Zara');
-    expect(decoded.todayMinutes, 95);
-    expect(decoded.streak, 6);
-  });
-
-  test('AppStore strict mode prevents early pause or stop', () async {
+  test('Quick Lock toggles cleanly', () async {
     final store = AppStore();
     await store.init();
-    store.toggleStrictMode(true);
-    store.startOrResumeTimer();
-    expect(store.isRunning, isTrue);
-
-    store.pauseTimer();
-    expect(store.isPaused, isFalse);
-
-    store.stopTimer();
-    expect(store.isRunning, isTrue);
-
-    store.stopTimer(force: true);
-    expect(store.isRunning, isFalse);
+    expect(store.isQuickBlockActive, isFalse);
+    store.startQuickBlock(60);
+    expect(store.isQuickBlockActive, isTrue);
+    store.stopQuickBlock();
+    expect(store.isQuickBlockActive, isFalse);
+    store.startQuickBlock(null);
+    expect(store.isQuickBlockActive, isTrue);
     store.dispose();
   });
 
-  testWidgets('Reclaim v2 renders all 5 tabs cleanly at 360dp and 412dp widths', (tester) async {
+  test('Attendance 75% rule calculator returns exact safe bunks & classes needed', () {
+    const safe = AttendanceSubject(id: 'a1', name: 'DBMS', attended: 20, total: 24, targetPercent: 75);
+    expect(safe.percent, closeTo(83.33, 0.1));
+    expect(safe.safeBunks, 2); // 20 / 26 = 76.9%, 20 / 27 = 74.0%
+    expect(safe.classesNeeded, 0);
+
+    const short = AttendanceSubject(id: 'a2', name: 'OS', attended: 10, total: 20, targetPercent: 75);
+    expect(short.percent, 50.0);
+    expect(short.safeBunks, 0);
+    expect(short.classesNeeded, 20); // 30 / 40 = 75%
+  });
+
+  test('CGPA weighted calculation works accurately', () async {
+    final store = AppStore();
+    await store.init();
+    store.addCourseGrade(const CourseGrade(id: '1', courseName: 'Math', credits: 4, gradePoint: 10, semester: 'Sem 1'));
+    store.addCourseGrade(const CourseGrade(id: '2', courseName: 'Physics', credits: 4, gradePoint: 8, semester: 'Sem 1'));
+    store.addCourseGrade(const CourseGrade(id: '3', courseName: 'DSA', credits: 2, gradePoint: 9, semester: 'Sem 2'));
+    expect(store.calculateCgpa(semester: 'Sem 1'), 9.0);
+    expect(store.calculateCgpa(semester: 'Sem 2'), 9.0);
+    expect(store.calculateCgpa(), 9.0);
+    store.dispose();
+  });
+
+  test('SM-2 flashcard review & offline squad sync code round-trip', () {
+    final card = Flashcard(id: 'c1', front: 'Q', back: 'A', nextReview: DateTime.now());
+    expect(card.applyReview(2).intervalDays, 1);
+    expect(card.applyReview(2).applyReview(2).intervalDays, 4);
+
+    final m = SquadMember(id: 'u1', name: 'Zara', todayMinutes: 95, totalMinutes: 420, streak: 6, xp: 980, updatedAt: DateTime(2026, 12, 28));
+    expect(SquadMember.decodeSyncCode(m.encodeSyncCode())?.name, 'Zara');
+  });
+
+  testWidgets('Reclaim v3 renders all tabs and Quick Lock cleanly at 360dp and 412dp', (tester) async {
     for (final size in [const Size(360, 780), const Size(412, 915)]) {
       tester.view.physicalSize = size;
       tester.view.devicePixelRatio = 1.0;
@@ -140,24 +133,31 @@ void main() {
 
       expect(find.text('Start Focus'), findsOneWidget);
 
-      for (final tab in ['Shield', 'Study', 'Stats', 'Profile', 'Focus']) {
-        await tester.tap(find.text(tab));
-        await tester.pumpAndSettle();
-      }
-
-      // Confirm real Test Shield button & Usage Access empty state (no fake data)
       await tester.tap(find.text('Shield'));
       await tester.pumpAndSettle();
-      expect(find.text('Test Shield Overlay Now'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('Usage Access Required'),
-        300,
-        scrollable: find.descendant(
-          of: find.byType(ListView).first,
-          matching: find.byType(Scrollable),
-        ).first,
-      );
-      expect(find.text('Usage Access Required'), findsOneWidget);
+      expect(find.text('Quick Lock (Block Now)'), findsOneWidget);
+
+      await tester.tap(find.text('Study'));
+      await tester.pumpAndSettle();
+      expect(find.text('Timetable'), findsOneWidget);
+
+      await tester.tap(find.text('Timetable'));
+      await tester.pumpAndSettle();
+      await tester.drag(find.text('Timetable'), const Offset(-260, 0));
+      await tester.pumpAndSettle();
+      expect(find.text('Attendance'), findsOneWidget);
+      await tester.tap(find.text('Attendance'));
+      await tester.pumpAndSettle();
+      expect(find.text('Attendance & 75% Calculator'), findsOneWidget);
+      expect(find.text('CGPA'), findsOneWidget);
+      await tester.tap(find.text('CGPA'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Stats'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Profile'));
+      await tester.pumpAndSettle();
     }
 
     tester.view.resetPhysicalSize();

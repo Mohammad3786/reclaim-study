@@ -313,7 +313,7 @@ class ProfileScreen extends StatelessWidget {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text('Reclaim v2.0.0', style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w800, fontSize: 14)),
+                      Text('Reclaim v3.0.0', style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w800, fontSize: 14)),
                       Text(
                         'Zero subscriptions. Zero ads. Zero demo data. 100% local on-device privacy.',
                         style: TextStyle(color: p.textMuted, fontSize: 11.5),

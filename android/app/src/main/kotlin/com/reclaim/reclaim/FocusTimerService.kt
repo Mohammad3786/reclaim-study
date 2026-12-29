@@ -111,24 +111,29 @@ class FocusTimerService : Service() {
                 // Keep foreground notification accurate even when Flutter UI is closed
                 if (now - lastNotifUpdateMs >= 4000L && cfg != null) {
                     lastNotifUpdateMs = now
-                    val notifTitle = if (focusActive) {
-                        "Focusing • ${ShieldRuleEngine.remainingLabel(cfg, now)}"
-                    } else {
-                        val sched = ShieldRuleEngine.activeScheduleName(cfg)
-                        if (sched != null) "Schedule • $sched" else "Reclaim Shield Active"
+                    val quickActive = ShieldRuleEngine.isQuickBlockActive(cfg, now)
+                    val notifTitle = when {
+                        focusActive -> "Focusing • ${ShieldRuleEngine.remainingLabel(cfg, now)}"
+                        quickActive -> ShieldRuleEngine.quickBlockRemainingLabel(cfg, now)
+                        else -> {
+                            val sched = ShieldRuleEngine.activeScheduleName(cfg)
+                            if (sched != null) "Schedule • $sched" else "Reclaim Shield Active"
+                        }
                     }
                     val notifSub = if (strict) {
                         "Strict Mode locked • Distractions shielded"
-                    } else if (focusActive) {
-                        "Distractions shielded locally"
+                    } else if (focusActive || quickActive) {
+                        "${ShieldRuleEngine.getTodayBlockedCount(this@FocusTimerService)} blocked today • Shield armed"
                     } else {
-                        "${ShieldRuleEngine.getTodayBlockedCount(this@FocusTimerService)} blocked today • Quotas active"
+                        "${ShieldRuleEngine.getTodayBlockedCount(this@FocusTimerService)} blocked today • Rules armed"
                     }
                     val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
                     nm.notify(NOTIFICATION_ID, buildNotification(notifTitle, notifSub, strict))
                 }
-            } catch (_: Exception) {}
-            handler.postDelayed(this, 1200L)
+            } catch (e: Exception) {
+                ShieldRuleEngine.lastError = e.message ?: e.javaClass.simpleName
+            }
+            handler.postDelayed(this, 1000L)
         }
     }
 
@@ -140,19 +145,20 @@ class FocusTimerService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_STOP) {
             runningLoop = false
+            ShieldRuleEngine.watchdogRunning = false
             handler.removeCallbacks(watchdogRunnable)
             if (ShieldRuleEngine.hasAnyActiveProtection(this)) {
-                // Keep quiet watchdog running for schedules/quotas/always-blocked rules
                 startForeground(
                     NOTIFICATION_ID,
                     buildNotification(
                         "Reclaim Shield Active",
-                        "Monitoring schedules & app quotas locally",
+                        "Monitoring rules, schedules & quotas locally",
                         false
                     )
                 )
                 runningLoop = true
-                handler.postDelayed(watchdogRunnable, 1500L)
+                ShieldRuleEngine.watchdogRunning = true
+                handler.postDelayed(watchdogRunnable, 1200L)
                 return START_STICKY
             }
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -166,16 +172,22 @@ class FocusTimerService : Service() {
             lastStrict = intent.getBooleanExtra(EXTRA_STRICT, false)
         }
 
-        startForeground(NOTIFICATION_ID, buildNotification(lastTitle, lastSubtitle, lastStrict))
+        try {
+            startForeground(NOTIFICATION_ID, buildNotification(lastTitle, lastSubtitle, lastStrict))
+        } catch (e: Exception) {
+            ShieldRuleEngine.lastError = e.message ?: e.javaClass.simpleName
+        }
         if (!runningLoop) {
             runningLoop = true
-            handler.postDelayed(watchdogRunnable, 1200L)
+            ShieldRuleEngine.watchdogRunning = true
+            handler.postDelayed(watchdogRunnable, 1000L)
         }
         return START_STICKY
     }
 
     override fun onDestroy() {
         runningLoop = false
+        ShieldRuleEngine.watchdogRunning = false
         handler.removeCallbacks(watchdogRunnable)
         super.onDestroy()
     }

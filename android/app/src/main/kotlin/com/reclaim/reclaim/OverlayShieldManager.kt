@@ -92,8 +92,7 @@ object OverlayShieldManager {
                 WindowManager.LayoutParams.MATCH_PARENT,
                 type,
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-                    WindowManager.LayoutParams.FLAG_FULLSCREEN or
-                    WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+                    WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT
             ).apply {
                 gravity = Gravity.CENTER
@@ -102,8 +101,12 @@ object OverlayShieldManager {
             val root = LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 gravity = Gravity.CENTER
-                setBackgroundColor(Color.parseColor("#F70B1014"))
+                isFocusableInTouchMode = true
+                setBackgroundColor(Color.parseColor("#FA0B1014"))
                 setPadding(dp(context, 28), dp(context, 56), dp(context, 28), dp(context, 48))
+                setOnKeyListener { _, keyCode, _ ->
+                    keyCode == android.view.KeyEvent.KEYCODE_BACK
+                }
             }
 
             val badge = TextView(context).apply {

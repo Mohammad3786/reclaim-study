@@ -581,6 +581,7 @@ class ShieldConfig {
   final bool blockFacebookReels;
   final bool youtubeStudyMode;
   final bool siteBlockingEnabled;
+  final bool siteBlockingAlways;
   final List<String> youtubeWhitelist;
   final List<String> blockedSites;
 
@@ -591,6 +592,7 @@ class ShieldConfig {
     this.blockFacebookReels = true,
     this.youtubeStudyMode = false,
     this.siteBlockingEnabled = true,
+    this.siteBlockingAlways = true,
     this.youtubeWhitelist = const [
       'Physics Wallah',
       '3Blue1Brown',
@@ -617,6 +619,7 @@ class ShieldConfig {
     bool? blockFacebookReels,
     bool? youtubeStudyMode,
     bool? siteBlockingEnabled,
+    bool? siteBlockingAlways,
     List<String>? youtubeWhitelist,
     List<String>? blockedSites,
   }) =>
@@ -628,6 +631,7 @@ class ShieldConfig {
         blockFacebookReels: blockFacebookReels ?? this.blockFacebookReels,
         youtubeStudyMode: youtubeStudyMode ?? this.youtubeStudyMode,
         siteBlockingEnabled: siteBlockingEnabled ?? this.siteBlockingEnabled,
+        siteBlockingAlways: siteBlockingAlways ?? this.siteBlockingAlways,
         youtubeWhitelist: youtubeWhitelist ?? this.youtubeWhitelist,
         blockedSites: blockedSites ?? this.blockedSites,
       );
@@ -639,6 +643,7 @@ class ShieldConfig {
         'blockFacebookReels': blockFacebookReels,
         'youtubeStudyMode': youtubeStudyMode,
         'siteBlockingEnabled': siteBlockingEnabled,
+        'siteBlockingAlways': siteBlockingAlways,
         'youtubeWhitelist': youtubeWhitelist,
         'blockedSites': blockedSites,
       };
@@ -650,6 +655,7 @@ class ShieldConfig {
         blockFacebookReels: (j['blockFacebookReels'] as bool?) ?? true,
         youtubeStudyMode: (j['youtubeStudyMode'] as bool?) ?? false,
         siteBlockingEnabled: (j['siteBlockingEnabled'] as bool?) ?? true,
+        siteBlockingAlways: (j['siteBlockingAlways'] as bool?) ?? true,
         youtubeWhitelist: ((j['youtubeWhitelist'] as List<dynamic>?) ?? [])
             .map((e) => e.toString())
             .toList(),
@@ -889,21 +895,182 @@ class UsageStatItem {
 class PermissionsStatus {
   final bool usageAccess;
   final bool accessibility;
+  final bool accessibilityConnected;
   final bool overlay;
   final bool batteryExempt;
   final bool dndPolicy;
   final bool notifications;
+  final bool watchdogRunning;
+  final int heartbeatAgeSec;
+  final String lastSeenPackage;
+  final String lastUrlDetected;
+  final String lastError;
   final int blockedCount;
 
   const PermissionsStatus({
     this.usageAccess = false,
     this.accessibility = false,
+    this.accessibilityConnected = false,
     this.overlay = false,
     this.batteryExempt = false,
     this.dndPolicy = false,
     this.notifications = false,
+    this.watchdogRunning = false,
+    this.heartbeatAgeSec = -1,
+    this.lastSeenPackage = '',
+    this.lastUrlDetected = '',
+    this.lastError = '',
     this.blockedCount = 0,
   });
+}
+
+class ClassPeriod {
+  final String id;
+  final String subject;
+  final String room;
+  final int weekday; // 1=Mon..7=Sun
+  final int startMinutes;
+  final int endMinutes;
+  final int colorValue;
+  final bool autoBlock;
+
+  const ClassPeriod({
+    required this.id,
+    required this.subject,
+    this.room = '',
+    required this.weekday,
+    required this.startMinutes,
+    required this.endMinutes,
+    this.colorValue = 0xFF34D399,
+    this.autoBlock = true,
+  });
+
+  Color get color => Color(colorValue);
+
+  String get timeRangeLabel {
+    String fmt(int m) => '${((m ~/ 60) % 24).toString().padLeft(2, '0')}:${(m % 60).toString().padLeft(2, '0')}';
+    return '${fmt(startMinutes)} – ${fmt(endMinutes)}';
+  }
+
+  bool isLiveNow(DateTime now) {
+    if (now.weekday != weekday) return false;
+    final mins = now.hour * 60 + now.minute;
+    return mins >= startMinutes && mins < endMinutes;
+  }
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'subject': subject,
+        'room': room,
+        'weekday': weekday,
+        'startMinutes': startMinutes,
+        'endMinutes': endMinutes,
+        'colorValue': colorValue,
+        'autoBlock': autoBlock,
+      };
+
+  factory ClassPeriod.fromJson(Map<String, dynamic> j) => ClassPeriod(
+        id: j['id'] as String,
+        subject: j['subject'] as String,
+        room: (j['room'] as String?) ?? '',
+        weekday: (j['weekday'] as int?) ?? 1,
+        startMinutes: (j['startMinutes'] as int?) ?? 540,
+        endMinutes: (j['endMinutes'] as int?) ?? 600,
+        colorValue: (j['colorValue'] as int?) ?? 0xFF34D399,
+        autoBlock: (j['autoBlock'] as bool?) ?? true,
+      );
+}
+
+class AttendanceSubject {
+  final String id;
+  final String name;
+  final int attended;
+  final int total;
+  final int targetPercent;
+
+  const AttendanceSubject({
+    required this.id,
+    required this.name,
+    this.attended = 0,
+    this.total = 0,
+    this.targetPercent = 75,
+  });
+
+  double get percent => total == 0 ? 100.0 : (attended / total) * 100.0;
+
+  /// How many upcoming classes you can safely skip while staying >= targetPercent.
+  int get safeBunks {
+    if (total == 0) return 0;
+    final t = targetPercent / 100.0;
+    if (t <= 0 || attended / total < t) return 0;
+    return ((attended - t * total) / t).floor().clamp(0, 999);
+  }
+
+  /// How many consecutive classes you must attend to reach >= targetPercent.
+  int get classesNeeded {
+    if (total == 0) return 0;
+    final t = targetPercent / 100.0;
+    if (t >= 1.0) return attended < total ? 999 : 0;
+    if (attended / total >= t) return 0;
+    return ((t * total - attended) / (1.0 - t)).ceil().clamp(0, 999);
+  }
+
+  AttendanceSubject copyWith({int? attended, int? total, int? targetPercent}) =>
+      AttendanceSubject(
+        id: id,
+        name: name,
+        attended: attended ?? this.attended,
+        total: total ?? this.total,
+        targetPercent: targetPercent ?? this.targetPercent,
+      );
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'name': name,
+        'attended': attended,
+        'total': total,
+        'targetPercent': targetPercent,
+      };
+
+  factory AttendanceSubject.fromJson(Map<String, dynamic> j) => AttendanceSubject(
+        id: j['id'] as String,
+        name: j['name'] as String,
+        attended: (j['attended'] as int?) ?? 0,
+        total: (j['total'] as int?) ?? 0,
+        targetPercent: (j['targetPercent'] as int?) ?? 75,
+      );
+}
+
+class CourseGrade {
+  final String id;
+  final String courseName;
+  final double credits;
+  final double gradePoint;
+  final String semester;
+
+  const CourseGrade({
+    required this.id,
+    required this.courseName,
+    required this.credits,
+    required this.gradePoint,
+    this.semester = 'Sem 1',
+  });
+
+  Map<String, dynamic> toJson() => {
+        'id': id,
+        'courseName': courseName,
+        'credits': credits,
+        'gradePoint': gradePoint,
+        'semester': semester,
+      };
+
+  factory CourseGrade.fromJson(Map<String, dynamic> j) => CourseGrade(
+        id: j['id'] as String,
+        courseName: j['courseName'] as String,
+        credits: (j['credits'] as num?)?.toDouble() ?? 3.0,
+        gradePoint: (j['gradePoint'] as num?)?.toDouble() ?? 0.0,
+        semester: (j['semester'] as String?) ?? 'Sem 1',
+      );
 }
 
 class AmbientTrack {

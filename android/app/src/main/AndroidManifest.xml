@@ -70,10 +70,10 @@
         <service
             android:name=".FocusTimerService"
             android:exported="false"
-            android:foregroundServiceType="specialUse|mediaPlayback">
+            android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Displays the active study focus timer countdown and keeps user-requested app blocking and daily quotas active." />
+                android:value="Displays the active study focus timer countdown and keeps user-requested app and website blocking active." />
         </service>
 
         <service

@@ -33,15 +33,27 @@ class NativeBridge {
       return PermissionsStatus(
         usageAccess: (map['usageAccess'] as bool?) ?? false,
         accessibility: (map['accessibility'] as bool?) ?? false,
+        accessibilityConnected: (map['accessibilityConnected'] as bool?) ?? false,
         overlay: (map['overlay'] as bool?) ?? false,
         batteryExempt: (map['batteryExempt'] as bool?) ?? false,
         dndPolicy: (map['dndPolicy'] as bool?) ?? false,
         notifications: (map['notifications'] as bool?) ?? false,
+        watchdogRunning: (map['watchdogRunning'] as bool?) ?? false,
+        heartbeatAgeSec: (map['heartbeatAgeSec'] as int?) ?? -1,
+        lastSeenPackage: (map['lastSeenPackage'] as String?) ?? '',
+        lastUrlDetected: (map['lastUrlDetected'] as String?) ?? '',
+        lastError: (map['lastError'] as String?) ?? '',
         blockedCount: (map['blockedCount'] as int?) ?? 0,
       );
     } catch (_) {
       return const PermissionsStatus();
     }
+  }
+
+  static Future<void> openAppInfoSettings() async {
+    try {
+      await _channel.invokeMethod('openAppInfoSettings');
+    } catch (_) {}
   }
 
   static Future<void> openUsageSettings() async {

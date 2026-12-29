@@ -1,43 +1,36 @@
-# Reclaim — Free Focus Timer, Dual-Engine App & Reels Blocker & Study Companion
+# Reclaim — Free Focus Timer, Working App & Web Blocker & All-in-One Student App
 
 A premium, **100% free, zero-ads, zero-demo-data, offline-first** Android study and focus app inspired by Regain — built with Flutter and native Android Kotlin services.
 
-> **Direct APK Download (`v2.0.0`):** Tap here to download **[Reclaim-v2.0.0.apk](https://github.com/Mohammad3786/reclaim-study/raw/main/releases/Reclaim-v2.0.0.apk)** (`51 MB`, Android 7.0+ / API 24–36, SHA-256 `59ffeb0cf95d73af820bc74e8a4434bcc53d3785c87212c563e02f8d5f5f4b62`).
+> **Direct APK Download (`v3.0.0`):** **[Download Reclaim-v3.0.0.apk](https://github.com/Mohammad3786/reclaim-study/raw/main/releases/Reclaim-v3.0.0.apk)** (`51 MB`, Android 7.0+ / API 24–36, SHA-256 `f467379457bc7e0e269cfd00c7cae8d951e17ca7b24bcac4ffddac92ccc38892`).
 
-## What's New in v2.0.0
+## What's New in v3.0.0
 
-- **Zero Demo Data**: Starts completely clean — zero fake focus sessions, tasks, exams, notes, habits, blocked apps, schedules, screen-time bars, or fake leaderboard bots.
-- **Dual-Engine Real Android Blocker**:
-  - **WindowManager Full-Screen Overlay Shield (`SYSTEM_ALERT_WINDOW`)** — blocks apps reliably even on Android 10–16 devices that restrict Background Activity Launches.
-  - **Background Foreground Watchdog (`FocusTimerService` + `UsageMonitor`)** — polls active foreground apps every ~1.2s using `UsageEvents` as a backup engine to `AccessibilityService`.
-  - **Real Daily App Quotas** — enforces `dailyLimitMinutes` using actual midnight-to-now foreground usage from `UsageEvents`.
-  - **Epoch-Based Strict Mode & Live Native Schedules** (`ShieldRuleEngine`) — keeps blocking even if the UI process is closed or the phone reboots (`BootReceiver`).
-  - **Test Shield Overlay Now** button & **Recently Blocked Events Log** right inside the Shield tab.
-  - **Battery Optimization Exemption** shortcut so Xiaomi/Redmi/POCO, Realme, OnePlus, Samsung, and Vivo don't kill the shield.
-- **Real Offline Study Squads**: Exchange `RCLM:...` sync codes with friends over WhatsApp/Telegram to compare real study minutes & streaks with zero servers and zero bots.
-- **Atomic Persistence & Scalable Lists**: Temp-file rename JSON saves (`reclaim_state.json.tmp` → `reclaim_state.json`) and searchable `ListView.builder` installed-app picker.
+### Real App & Website Blocking Fixes
+- **Website Blocker Now Works Immediately (`Always Block` ON by default)**: No longer waits for a focus timer to be running! Scans **all interactive browser windows** (`service.windows` + `rootInActiveWindow` + fallback `EditText` scan) across Chrome, Brave, Firefox, Edge, Opera, Samsung Internet, DuckDuckGo, Kiwi, Vivaldi, Mi Browser, and HeyTap Browser.
+- **Quick Lock (Block Now)**: One-tap **`30m` / `1h` / `2h` / `Until Off`** master switch at the top of **Shield** to lock all selected apps immediately.
+- **Inline `Always` / `Focus` Toggle** right on every blocked app row.
+- **Android 13–16 "Restricted Settings" One-Tap Fix**: Direct **Open App Info** shortcut with clear steps right inside Shield when Accessibility is greyed out after sideloading.
+- **Live Blocker Diagnostic Strip**: Shows real `Engine live (Xs ago)` heartbeat, `Watchdog ON/idle`, `Last URL read`, and `Last error` so you can confirm blocking is actually running.
+- **Hardened Overlay & Service**: Clean `specialUse` foreground service (Android 14–16 safe), `KEYCODE_BACK` locked inside the full-screen overlay shield, and browser `/shorts` + `/reels` path blocking.
 
-## Features (All Unlocked Free Forever)
+### New Working Student Features (Study Hub)
+- **Weekly Class Timetable** with live *"Ongoing Now"* indicator and **Auto-Block apps during class** toggle (syncs straight into native Android schedules!).
+- **Attendance Tracker (75% Rule Calculator)** — 1-tap **Present / Absent** buttons, configurable target % (60–90%), exact *"Safe: you can skip X more"* or *"Short: attend next Y in a row"* live math!
+- **SGPA & Cumulative CGPA Calculator** — **10-point (India)** & **4-point** scale toggle, semester grouping, quick grade-point chips, live credit-weighted GPA.
+- **Guided Breathing Exercise** — animated **4-7-8 Calm** and **Box 4-4-4-4** reset timer for exam stress & study breaks.
 
-- **Focus Timer**: Pomodoro, Deep Work, Stopwatch, Custom (5–180m), Strict Mode lock (`+25 XP`), Zen Fullscreen Clock, and 6 offline synthesized ambient sound layers (`AudioTrack`).
-- **Shield**: App blocker, Instagram Reels / YouTube Shorts / Snapchat Spotlight / FB Reels kill-switches, YouTube Study Mode whitelist, website blocker (Chrome, Brave, Firefox, Edge, Opera, DuckDuckGo, Samsung Internet), daily quotas, repeating schedules, DND toggle, and live `UsageEvents` screen time + app launch counts.
-- **Study Hub**: Tasks, Exam Countdowns, SM-2 spaced repetition Flashcards (3D flip player), searchable Notes, and 7-day Habit Tracker.
-- **Insights & Squad**: Real 7-day bar chart, 90-day heatmap, subject donut, peak hours, session log, `RCLM:...` friend sync codes, and 8 achievement badges.
-- **Profile & 5 Free Themes**: *Alpine Night*, *Forest Moss*, *Midnight Ocean*, *Warm Espresso*, *Morning Paper*, XP leveling, and JSON Backup Export/Import.
+*(Plus existing Focus Timer, Strict Mode, 6 offline synthesized ambient sounds, Tasks, Exam Countdowns, SM-2 Flashcards, Notes, Habits, Analytics, 90-day Heatmap, `RCLM:...` offline Study Squad sync codes, and 5 free themes!)*
 
-## Privacy
+## Required Setup on Android (30 Seconds)
 
-Reclaim **does not declare the `INTERNET` permission** in its release APK. All study history, notes, flashcards, app blocking rules, and screen-time statistics stay strictly on your device.
-
-## Required Setup on Android (for Real Blocking)
-
-1. Install **[Reclaim-v2.0.0.apk](https://github.com/Mohammad3786/reclaim-study/raw/main/releases/Reclaim-v2.0.0.apk)** on your phone. *(If updating from v1.0.0, it upgrades smoothly with the same package ID `com.reclaim.reclaim` — or uninstall v1.0.0 first if you want to clear old demo data.)*
-2. Open **Reclaim → Shield** and enable the **3 required permissions**:
-   - **Accessibility\*** (*Reclaim Focus & Reels Blocker*)
+1. Install **[Reclaim-v3.0.0.apk](https://github.com/Mohammad3786/reclaim-study/raw/main/releases/Reclaim-v3.0.0.apk)**.
+2. Open **Reclaim → Shield** and grant the 3 starred permissions:
+   - **Accessibility\*** (*If greyed out on Android 13–16: tap **Open App Info → ⋮ → Allow restricted settings** first!*)
    - **Overlay Shield\*** (*Display over other apps*)
-   - **Usage Access\*** (for real screen time, daily quotas & backup watchdog)
-3. Tap **No Battery Kill** (*Allow unrestricted background usage*) on Xiaomi/Realme/OnePlus/Samsung/Vivo phones.
-4. Tap **Test Shield Overlay Now** to confirm the real blocking shield works on your phone immediately.
+   - **Usage Access\*** (*Screen time, daily quotas & backup watchdog*)
+3. Tap **No Battery Kill** so Xiaomi/Redmi/POCO, Realme, OnePlus, Samsung, and Vivo don't pause the shield.
+4. Tap **Test Shield Overlay Now** to confirm the real overlay appears immediately.
 
 ## Build From Source
 

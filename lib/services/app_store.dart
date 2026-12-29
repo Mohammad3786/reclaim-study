@@ -37,6 +37,11 @@ class AppStore extends ChangeNotifier {
   List<BlockedAppRule> blockedApps = [];
   List<BlockSchedule> schedules = [];
   List<SquadMember> squadMembers = [];
+  List<ClassPeriod> classPeriods = [];
+  List<AttendanceSubject> attendanceSubjects = [];
+  List<CourseGrade> courseGrades = [];
+  int gpaScale = 10; // 10-point Indian CGPA or 4-point GPA
+  int quickBlockUntilEpochMs = 0; // 0 off, -1 until turned off, >nowMs timed lock
   int totalXp = 0;
 
   // Ambient sound mixer state
@@ -171,6 +176,11 @@ class AppStore extends ChangeNotifier {
       'blockedApps': blockedApps.map((e) => e.toJson()).toList(),
       'schedules': schedules.map((e) => e.toJson()).toList(),
       'squadMembers': squadMembers.map((e) => e.toJson()).toList(),
+      'classPeriods': classPeriods.map((e) => e.toJson()).toList(),
+      'attendanceSubjects': attendanceSubjects.map((e) => e.toJson()).toList(),
+      'courseGrades': courseGrades.map((e) => e.toJson()).toList(),
+      'gpaScale': gpaScale,
+      'quickBlockUntilEpochMs': quickBlockUntilEpochMs,
       'totalXp': totalXp,
       'ambientVolumes': ambientVolumes,
       'ambientMaster': ambientMaster,
@@ -227,6 +237,17 @@ class AppStore extends ChangeNotifier {
     squadMembers = ((j['squadMembers'] as List<dynamic>?) ?? [])
         .map((e) => SquadMember.fromJson(Map<String, dynamic>.from(e as Map)))
         .toList();
+    classPeriods = ((j['classPeriods'] as List<dynamic>?) ?? [])
+        .map((e) => ClassPeriod.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+    attendanceSubjects = ((j['attendanceSubjects'] as List<dynamic>?) ?? [])
+        .map((e) => AttendanceSubject.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+    courseGrades = ((j['courseGrades'] as List<dynamic>?) ?? [])
+        .map((e) => CourseGrade.fromJson(Map<String, dynamic>.from(e as Map)))
+        .toList();
+    gpaScale = (j['gpaScale'] as int?) ?? 10;
+    quickBlockUntilEpochMs = (j['quickBlockUntilEpochMs'] as int?) ?? 0;
     totalXp = (j['totalXp'] as int?) ?? 0;
     if (j['ambientVolumes'] is Map) {
       final rawAmb = Map<String, dynamic>.from(j['ambientVolumes'] as Map);
@@ -271,6 +292,11 @@ class AppStore extends ChangeNotifier {
     blockedApps = [];
     schedules = [];
     squadMembers = [];
+    classPeriods = [];
+    attendanceSubjects = [];
+    courseGrades = [];
+    gpaScale = 10;
+    quickBlockUntilEpochMs = 0;
     totalXp = 0;
     selectedSubjectId = subjects.first.id;
     linkedTaskId = null;
@@ -852,6 +878,36 @@ class AppStore extends ChangeNotifier {
 
   // ---- Shield & Blocker Sync (Native Kotlin RuleEngine) ----
 
+  bool get isQuickBlockActive {
+    if (quickBlockUntilEpochMs == -1) return true;
+    return quickBlockUntilEpochMs > DateTime.now().millisecondsSinceEpoch;
+  }
+
+  String get quickBlockLabel {
+    if (quickBlockUntilEpochMs == -1) return 'Active until you turn it off';
+    final leftSec = ((quickBlockUntilEpochMs - DateTime.now().millisecondsSinceEpoch) / 1000).floor();
+    if (leftSec <= 0) return 'Off';
+    return '${formatClock(leftSec)} left';
+  }
+
+  void startQuickBlock(int? minutes) {
+    quickBlockUntilEpochMs = minutes == null
+        ? -1
+        : DateTime.now().add(Duration(minutes: minutes)).millisecondsSinceEpoch;
+    _haptic(strong: true);
+    _syncShieldToNative();
+    _scheduleSave();
+    notifyListeners();
+  }
+
+  void stopQuickBlock() {
+    quickBlockUntilEpochMs = 0;
+    _haptic();
+    _syncShieldToNative();
+    _scheduleSave();
+    notifyListeners();
+  }
+
   Future<void> _syncShieldToNative() async {
     final focusActive = isRunning && !isPaused && timerPhase == TimerPhase.focus;
     final blockedPkgs = blockedApps
@@ -867,15 +923,29 @@ class AppStore extends ChangeNotifier {
         .map((a) => {'packageName': a.packageName, 'dailyLimitMinutes': a.dailyLimitMinutes})
         .toList();
 
+    // Merge user schedules + auto-block class periods so classes automatically silence distractions!
+    final mergedSchedules = [
+      ...schedules.map((s) => s.toJson()),
+      ...classPeriods.where((c) => c.autoBlock).map((c) => {
+            'id': 'cls_${c.id}',
+            'name': 'Class: ${c.subject}',
+            'startMinutes': c.startMinutes,
+            'endMinutes': c.endMinutes,
+            'weekdays': [c.weekday],
+            'enabled': true,
+          }),
+    ];
+
     await NativeBridge.updateShieldConfig({
       'sessionActive': focusActive,
       'isStopwatch': timerMode == TimerMode.stopwatch,
       'sessionEndEpochMs': _sessionTargetEnd?.millisecondsSinceEpoch ?? 0,
+      'quickBlockUntilEpochMs': quickBlockUntilEpochMs,
       'strictMode': strictMode && focusActive,
       'blockedPackages': blockedPkgs,
       'alwaysBlockedPackages': alwaysPkgs,
       'appQuotas': quotas,
-      'schedules': schedules.map((s) => s.toJson()).toList(),
+      'schedules': mergedSchedules,
       'blockedSites': shield.blockedSites,
       'blockInstagramReels': shield.blockInstagramReels,
       'blockYoutubeShorts': shield.blockYoutubeShorts,
@@ -884,6 +954,7 @@ class AppStore extends ChangeNotifier {
       'youtubeStudyMode': shield.youtubeStudyMode,
       'youtubeWhitelist': shield.youtubeWhitelist,
       'siteBlockingEnabled': shield.siteBlockingEnabled,
+      'siteBlockingAlways': shield.siteBlockingAlways,
     });
   }
 
@@ -1146,6 +1217,123 @@ class AppStore extends ChangeNotifier {
     if (prevKeep != updated.keepScreenOn) {
       NativeBridge.setKeepScreenOn(updated.keepScreenOn);
     }
+    _scheduleSave();
+    notifyListeners();
+  }
+
+  // ---- Student Toolkit: Timetable, Attendance (75% Rule), CGPA ----
+
+  void addClassPeriod(ClassPeriod period) {
+    classPeriods.add(period);
+    classPeriods.sort((a, b) {
+      final d = a.weekday.compareTo(b.weekday);
+      return d != 0 ? d : a.startMinutes.compareTo(b.startMinutes);
+    });
+    _haptic();
+    _syncShieldToNative();
+    _scheduleSave();
+    notifyListeners();
+  }
+
+  void deleteClassPeriod(String id) {
+    classPeriods.removeWhere((c) => c.id == id);
+    _syncShieldToNative();
+    _scheduleSave();
+    notifyListeners();
+  }
+
+  ClassPeriod? get liveClassNow {
+    final now = DateTime.now();
+    for (final c in classPeriods) {
+      if (c.isLiveNow(now)) return c;
+    }
+    return null;
+  }
+
+  void addAttendanceSubject(String name, {int attended = 0, int total = 0, int targetPercent = 75}) {
+    attendanceSubjects.add(
+      AttendanceSubject(
+        id: 'att_${DateTime.now().millisecondsSinceEpoch}',
+        name: name.trim(),
+        attended: attended.clamp(0, total),
+        total: total.clamp(0, 9999),
+        targetPercent: targetPercent.clamp(50, 95),
+      ),
+    );
+    _haptic();
+    _scheduleSave();
+    notifyListeners();
+  }
+
+  void markAttendance(String id, {required bool present}) {
+    final idx = attendanceSubjects.indexWhere((a) => a.id == id);
+    if (idx < 0) return;
+    final cur = attendanceSubjects[idx];
+    attendanceSubjects[idx] = cur.copyWith(
+      attended: cur.attended + (present ? 1 : 0),
+      total: cur.total + 1,
+    );
+    _haptic();
+    _scheduleSave();
+    notifyListeners();
+  }
+
+  void undoAttendance(String id, {required bool wasPresent}) {
+    final idx = attendanceSubjects.indexWhere((a) => a.id == id);
+    if (idx < 0) return;
+    final cur = attendanceSubjects[idx];
+    if (cur.total == 0) return;
+    final newTotal = cur.total - 1;
+    final newAtt = (cur.attended - (wasPresent ? 1 : 0)).clamp(0, newTotal);
+    attendanceSubjects[idx] = cur.copyWith(attended: newAtt, total: newTotal);
+    _scheduleSave();
+    notifyListeners();
+  }
+
+  void deleteAttendanceSubject(String id) {
+    attendanceSubjects.removeWhere((a) => a.id == id);
+    _scheduleSave();
+    notifyListeners();
+  }
+
+  double calculateCgpa({String? semester}) {
+    final list = semester == null
+        ? courseGrades
+        : courseGrades.where((c) => c.semester == semester).toList();
+    if (list.isEmpty) return 0.0;
+    double weighted = 0.0;
+    double credits = 0.0;
+    for (final c in list) {
+      weighted += c.credits * c.gradePoint;
+      credits += c.credits;
+    }
+    return credits <= 0 ? 0.0 : weighted / credits;
+  }
+
+  double get totalCreditsEarned =>
+      courseGrades.fold(0.0, (sum, c) => sum + c.credits);
+
+  List<String> get semestersList {
+    final s = courseGrades.map((c) => c.semester).toSet().toList()..sort();
+    return s;
+  }
+
+  void setGpaScale(int scale) {
+    gpaScale = scale == 4 ? 4 : 10;
+    _haptic();
+    _scheduleSave();
+    notifyListeners();
+  }
+
+  void addCourseGrade(CourseGrade grade) {
+    courseGrades.add(grade);
+    _haptic();
+    _scheduleSave();
+    notifyListeners();
+  }
+
+  void deleteCourseGrade(String id) {
+    courseGrades.removeWhere((c) => c.id == id);
     _scheduleSave();
     notifyListeners();
   }

@@ -29,7 +29,6 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Auto-refresh permissions & live usage the instant user returns from Android Settings!
     if (state == AppLifecycleState.resumed) {
       widget.store.refreshNativeStatus();
     }
@@ -41,6 +40,7 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
     final p = s.palette;
     final perm = s.permissions;
     final coreReady = perm.accessibility && perm.overlay && perm.usageAccess;
+    final quickActive = s.isQuickBlockActive;
     final readyCount = (perm.accessibility ? 1 : 0) +
         (perm.overlay ? 1 : 0) +
         (perm.usageAccess ? 1 : 0) +
@@ -60,24 +60,25 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text('Shield', style: TextStyle(color: p.textPrimary, fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: -0.6)),
-                    Text('Dual-engine native blocker • Zero data leaves device', style: TextStyle(color: p.textMuted, fontSize: 12.5)),
+                    Text('Real-time app, Reels & website blocker', style: TextStyle(color: p.textMuted, fontSize: 12.5)),
                   ],
                 ),
               ),
               IconButton(
                 onPressed: () => s.refreshNativeStatus(),
                 icon: Icon(Icons.refresh_rounded, color: p.textSecondary),
-                tooltip: 'Refresh permissions & usage',
+                tooltip: 'Refresh diagnostics & usage',
               ),
             ],
           ),
 
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
 
-          // Shield Readiness Card — all 6 real Android permissions + Test Shield button
+          // Instant Quick Lock Control (blocks all selected apps & sites IMMEDIATELY!)
           SurfaceCard(
             palette: p,
-            borderColor: coreReady ? p.accent.withValues(alpha: 0.45) : p.secondary.withValues(alpha: 0.55),
+            color: quickActive ? p.accentSoft : p.surface,
+            borderColor: quickActive ? p.accent : p.border,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -86,12 +87,12 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
                     Container(
                       padding: const EdgeInsets.all(9),
                       decoration: BoxDecoration(
-                        color: coreReady ? p.accentSoft : p.secondarySoft,
+                        color: quickActive ? p.accent : p.surfaceAlt,
                         borderRadius: BorderRadius.circular(12),
                       ),
                       child: Icon(
-                        coreReady ? Icons.verified_user_rounded : Icons.security_rounded,
-                        color: coreReady ? p.accent : p.secondary,
+                        quickActive ? Icons.lock_rounded : Icons.lock_open_rounded,
+                        color: quickActive ? (p.isDark ? const Color(0xFF07110E) : Colors.white) : p.textSecondary,
                         size: 20,
                       ),
                     ),
@@ -101,13 +102,79 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            coreReady ? 'Blocking Engine Active ($readyCount/6)' : 'Required Setup ($readyCount/6)',
+                            quickActive ? 'Quick Lock ACTIVE' : 'Quick Lock (Block Now)',
+                            style: TextStyle(color: p.textPrimary, fontSize: 15, fontWeight: FontWeight.w800),
+                          ),
+                          Text(
+                            quickActive
+                                ? s.quickBlockLabel
+                                : 'Block all selected apps immediately without starting a timer',
+                            style: TextStyle(color: quickActive ? p.accent : p.textMuted, fontSize: 11.5),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                if (quickActive)
+                  SizedBox(
+                    width: double.infinity,
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: p.danger,
+                        side: BorderSide(color: p.danger.withValues(alpha: 0.45)),
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      ),
+                      onPressed: s.stopQuickBlock,
+                      icon: const Icon(Icons.lock_open_rounded, size: 17),
+                      label: const Text('Unlock Quick Block', style: TextStyle(fontWeight: FontWeight.w700)),
+                    ),
+                  )
+                else
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      _QuickLockPill(label: '30m', palette: p, onTap: () => s.startQuickBlock(30)),
+                      _QuickLockPill(label: '1h', palette: p, onTap: () => s.startQuickBlock(60)),
+                      _QuickLockPill(label: '2h', palette: p, onTap: () => s.startQuickBlock(120)),
+                      _QuickLockPill(label: 'Until Off', palette: p, onTap: () => s.startQuickBlock(null)),
+                    ],
+                  ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 14),
+
+          // Shield Permissions + Android 13-16 Restricted Settings helper
+          SurfaceCard(
+            palette: p,
+            borderColor: coreReady ? p.accent.withValues(alpha: 0.45) : p.secondary.withValues(alpha: 0.55),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      coreReady ? Icons.verified_user_rounded : Icons.warning_amber_rounded,
+                      color: coreReady ? p.accent : p.secondary,
+                      size: 22,
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            coreReady ? 'Blocking Engine Ready ($readyCount/6)' : 'Setup Required ($readyCount/6)',
                             style: TextStyle(color: p.textPrimary, fontSize: 14.5, fontWeight: FontWeight.w700),
                           ),
                           Text(
                             coreReady
-                                ? '${perm.blockedCount} distraction(s) stopped today'
-                                : 'Grant Accessibility, Overlay & Usage Access so apps actually block',
+                                ? '${perm.blockedCount} distraction(s) blocked today'
+                                : 'Tap the 3 starred permissions below so blocking activates',
                             style: TextStyle(color: p.textMuted, fontSize: 11.5),
                           ),
                         ],
@@ -158,22 +225,108 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
                     ),
                   ],
                 ),
-                const SizedBox(height: 14),
+                if (!perm.accessibility) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(11),
+                    decoration: BoxDecoration(
+                      color: p.secondarySoft,
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Android 13–16: "Restricted setting" greyed out?',
+                          style: TextStyle(color: p.secondary, fontSize: 12, fontWeight: FontWeight.w700),
+                        ),
+                        const SizedBox(height: 3),
+                        Text(
+                          'Tap App Info below → tap ⋮ (top right) → "Allow restricted settings" → return and enable Reclaim in Accessibility.',
+                          style: TextStyle(color: p.textSecondary, fontSize: 11.5, height: 1.35),
+                        ),
+                        const SizedBox(height: 6),
+                        TextButton.icon(
+                          style: TextButton.styleFrom(
+                            foregroundColor: p.secondary,
+                            padding: EdgeInsets.zero,
+                            visualDensity: VisualDensity.compact,
+                          ),
+                          onPressed: () => NativeBridge.openAppInfoSettings(),
+                          icon: const Icon(Icons.info_outline_rounded, size: 15),
+                          label: const Text('Open App Info', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w700)),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 12),
+                // Live Diagnostic Strip
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 9),
+                  decoration: BoxDecoration(
+                    color: p.surfaceAlt.withValues(alpha: 0.65),
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        children: [
+                          Container(
+                            width: 7,
+                            height: 7,
+                            decoration: BoxDecoration(
+                              color: perm.accessibilityConnected ? p.accent : p.secondary,
+                              shape: BoxShape.circle,
+                            ),
+                          ),
+                          const SizedBox(width: 6),
+                          Expanded(
+                            child: Text(
+                              perm.accessibilityConnected
+                                  ? 'Engine live${perm.heartbeatAgeSec >= 0 ? ' (${perm.heartbeatAgeSec}s ago)' : ''} • Watchdog ${perm.watchdogRunning ? 'ON' : 'idle'}'
+                                  : 'Engine waiting • Enable Accessibility above',
+                              style: TextStyle(color: p.textPrimary, fontSize: 11.5, fontWeight: FontWeight.w600),
+                            ),
+                          ),
+                        ],
+                      ),
+                      if (perm.lastUrlDetected.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          'Last URL read: ${perm.lastUrlDetected}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: p.textMuted, fontSize: 10.5),
+                        ),
+                      ],
+                      if (perm.lastError.isNotEmpty) ...[
+                        const SizedBox(height: 3),
+                        Text(
+                          'Error: ${perm.lastError}',
+                          style: TextStyle(color: p.danger, fontSize: 10.5),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 10),
                 SizedBox(
                   width: double.infinity,
                   child: OutlinedButton.icon(
                     style: OutlinedButton.styleFrom(
                       foregroundColor: p.accent,
                       side: BorderSide(color: p.accent.withValues(alpha: 0.45)),
-                      padding: const EdgeInsets.symmetric(vertical: 11),
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(13)),
+                      padding: const EdgeInsets.symmetric(vertical: 10),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                     ),
                     onPressed: () async {
                       await NativeBridge.testShieldOverlay();
                       if (!perm.overlay && context.mounted) {
                         ScaffoldMessenger.of(context).showSnackBar(
                           const SnackBar(
-                            content: Text('Tip: Enable Overlay Shield above so blocking works over any app on Android 10–16.'),
+                            content: Text('Enable Overlay Shield above so blocking pops cleanly over any app.'),
                           ),
                         );
                       }
@@ -187,9 +340,165 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
           ),
 
           const SizedBox(height: 20),
+          SectionHeader(
+            title: 'Website Blocker',
+            actionLabel: '+ Add Site',
+            palette: p,
+            onAction: () => _showAddSiteDialog(context),
+          ),
+          const SizedBox(height: 10),
+          SurfaceCard(
+            palette: p,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                _ToggleRow(
+                  palette: p,
+                  icon: Icons.public_off_rounded,
+                  title: 'Block Distracting Websites',
+                  subtitle: 'Chrome, Brave, Firefox, Edge, Opera, Samsung, DuckDuckGo & more',
+                  value: s.shield.siteBlockingEnabled,
+                  onChanged: (v) => s.updateShield(s.shield.copyWith(siteBlockingEnabled: v)),
+                ),
+                if (s.shield.siteBlockingEnabled) ...[
+                  Divider(height: 12, color: p.border),
+                  _ToggleRow(
+                    palette: p,
+                    icon: Icons.all_inclusive_rounded,
+                    title: 'Block Always (Even Without Timer)',
+                    subtitle: s.shield.siteBlockingAlways
+                        ? 'Blocks listed sites immediately anytime'
+                        : 'Only blocks during Focus, Quick Lock, Schedules & Classes',
+                    value: s.shield.siteBlockingAlways,
+                    onChanged: (v) => s.updateShield(s.shield.copyWith(siteBlockingAlways: v)),
+                  ),
+                ],
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: s.shield.blockedSites.map((site) => Chip(
+                        label: Text(site, style: TextStyle(color: p.textPrimary, fontSize: 12)),
+                        backgroundColor: p.surfaceAlt,
+                        side: BorderSide(color: p.border),
+                        deleteIconColor: p.textMuted,
+                        onDeleted: () => s.removeBlockedSite(site),
+                      )).toList(),
+                ),
+              ],
+            ),
+          ),
+
+          const SizedBox(height: 20),
+          SectionHeader(
+            title: 'Blocked Apps & Quotas',
+            actionLabel: '+ Add App',
+            palette: p,
+            onAction: () => _showAppPickerSheet(context),
+          ),
+          const SizedBox(height: 10),
+          SurfaceCard(
+            palette: p,
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+            child: s.blockedApps.isEmpty
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 16),
+                    child: Column(
+                      children: [
+                        Icon(Icons.apps_rounded, color: p.textMuted, size: 28),
+                        const SizedBox(height: 8),
+                        Text('No apps selected yet', style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 14)),
+                        const SizedBox(height: 4),
+                        Text(
+                          'Tap + Add App to pick distracting apps from your phone. Use the Always chip or Quick Lock to block them immediately.',
+                          textAlign: TextAlign.center,
+                          style: TextStyle(color: p.textMuted, fontSize: 12),
+                        ),
+                      ],
+                    ),
+                  )
+                : Column(
+                    children: List.generate(s.blockedApps.length, (i) {
+                      final rule = s.blockedApps[i];
+                      final liveStat = s.usageApps.where((u) => u.packageName == rule.packageName).firstOrNull;
+                      return Column(
+                        children: [
+                          if (i > 0) Divider(height: 1, color: p.border),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 10),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 36,
+                                  height: 36,
+                                  decoration: BoxDecoration(
+                                    color: rule.alwaysBlocked ? p.secondarySoft : p.surfaceAlt,
+                                    borderRadius: BorderRadius.circular(10),
+                                  ),
+                                  alignment: Alignment.center,
+                                  child: Text(
+                                    rule.appName.isNotEmpty ? rule.appName[0].toUpperCase() : 'A',
+                                    style: TextStyle(
+                                      color: rule.alwaysBlocked ? p.secondary : p.accent,
+                                      fontWeight: FontWeight.w800,
+                                      fontSize: 15,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 10),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(rule.appName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600, fontSize: 13.5)),
+                                      Text(
+                                        '${liveStat != null ? 'Used ${liveStat.minutes}m / ' : 'Quota '}${rule.dailyLimitMinutes}m',
+                                        style: TextStyle(color: p.textMuted, fontSize: 11),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                // Inline 1-tap Always Block toggle!
+                                GestureDetector(
+                                  onTap: () => s.updateBlockedAppRule(
+                                    rule.copyWith(alwaysBlocked: !rule.alwaysBlocked),
+                                  ),
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
+                                    decoration: BoxDecoration(
+                                      color: rule.alwaysBlocked ? p.secondarySoft : p.surfaceAlt,
+                                      borderRadius: BorderRadius.circular(99),
+                                      border: Border.all(
+                                        color: rule.alwaysBlocked ? p.secondary : p.border,
+                                      ),
+                                    ),
+                                    child: Text(
+                                      rule.alwaysBlocked ? 'Always' : 'Focus',
+                                      style: TextStyle(
+                                        color: rule.alwaysBlocked ? p.secondary : p.textSecondary,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                                IconButton(
+                                  visualDensity: VisualDensity.compact,
+                                  icon: Icon(Icons.tune_rounded, color: p.textSecondary, size: 19),
+                                  onPressed: () => _showEditAppRule(context, rule),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
+                      );
+                    }),
+                  ),
+          ),
+
+          const SizedBox(height: 20),
           SectionHeader(title: 'Doomscroll Blockers', palette: p),
           const SizedBox(height: 10),
-
           SurfaceCard(
             palette: p,
             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
@@ -198,8 +507,8 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
                 _ToggleRow(
                   palette: p,
                   icon: Icons.ondemand_video_rounded,
-                  title: 'Instagram Reels Blocker',
-                  subtitle: 'Keep DMs & search usable, block infinite Reels',
+                  title: 'Instagram Reels (App & Browser)',
+                  subtitle: 'Keep DMs usable, block infinite Reels',
                   value: s.shield.blockInstagramReels,
                   onChanged: (v) => s.updateShield(s.shield.copyWith(blockInstagramReels: v)),
                 ),
@@ -207,8 +516,8 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
                 _ToggleRow(
                   palette: p,
                   icon: Icons.play_circle_fill_rounded,
-                  title: 'YouTube Shorts Blocker',
-                  subtitle: 'Watch lectures without falling into Shorts',
+                  title: 'YouTube Shorts (App & Browser)',
+                  subtitle: 'Watch lectures without Shorts scrolling',
                   value: s.shield.blockYoutubeShorts,
                   onChanged: (v) => s.updateShield(s.shield.copyWith(blockYoutubeShorts: v)),
                 ),
@@ -217,7 +526,7 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
                   palette: p,
                   icon: Icons.school_rounded,
                   title: 'YouTube Study Mode',
-                  subtitle: '${s.shield.youtubeWhitelist.length} study channels allowed during focus',
+                  subtitle: '${s.shield.youtubeWhitelist.length} study channels whitelisted',
                   value: s.shield.youtubeStudyMode,
                   onChanged: (v) => s.updateShield(s.shield.copyWith(youtubeStudyMode: v)),
                 ),
@@ -226,7 +535,7 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
                   palette: p,
                   icon: Icons.flash_on_rounded,
                   title: 'Snapchat Spotlight & FB Reels',
-                  subtitle: 'Auto-bounce back from short-video feeds',
+                  subtitle: 'Auto-bounce from short-video feeds',
                   value: s.shield.blockSnapchatSpotlight && s.shield.blockFacebookReels,
                   onChanged: (v) => s.updateShield(
                     s.shield.copyWith(blockSnapchatSpotlight: v, blockFacebookReels: v),
@@ -273,100 +582,17 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
 
           const SizedBox(height: 20),
           SectionHeader(
-            title: 'Blocked Apps & Quotas',
-            actionLabel: '+ Add App',
-            palette: p,
-            onAction: () => _showAppPickerSheet(context),
-          ),
-          const SizedBox(height: 10),
-
-          SurfaceCard(
-            palette: p,
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-            child: s.blockedApps.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 16),
-                    child: Column(
-                      children: [
-                        Icon(Icons.apps_rounded, color: p.textMuted, size: 28),
-                        const SizedBox(height: 8),
-                        Text(
-                          'No apps selected yet',
-                          style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w700, fontSize: 14),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Tap + Add App to pick real apps installed on your phone and set daily quotas or focus locks.',
-                          textAlign: TextAlign.center,
-                          style: TextStyle(color: p.textMuted, fontSize: 12),
-                        ),
-                      ],
-                    ),
-                  )
-                : Column(
-                    children: List.generate(s.blockedApps.length, (i) {
-                      final rule = s.blockedApps[i];
-                      final liveStat = s.usageApps.where((u) => u.packageName == rule.packageName).firstOrNull;
-                      return Column(
-                        children: [
-                          if (i > 0) Divider(height: 1, color: p.border),
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 10),
-                            child: Row(
-                              children: [
-                                Container(
-                                  width: 38,
-                                  height: 38,
-                                  decoration: BoxDecoration(
-                                    color: p.surfaceAlt,
-                                    borderRadius: BorderRadius.circular(11),
-                                  ),
-                                  alignment: Alignment.center,
-                                  child: Text(
-                                    rule.appName.isNotEmpty ? rule.appName[0].toUpperCase() : 'A',
-                                    style: TextStyle(color: p.accent, fontWeight: FontWeight.w800, fontSize: 15),
-                                  ),
-                                ),
-                                const SizedBox(width: 12),
-                                Expanded(
-                                  child: Column(
-                                    crossAxisAlignment: CrossAxisAlignment.start,
-                                    children: [
-                                      Text(rule.appName, style: TextStyle(color: p.textPrimary, fontWeight: FontWeight.w600, fontSize: 14)),
-                                      Text(
-                                        '${liveStat != null ? 'Used ${liveStat.minutes}m / ' : 'Quota '}${rule.dailyLimitMinutes}m • ${rule.alwaysBlocked ? 'Always blocked' : 'Focus & schedules'}',
-                                        style: TextStyle(color: p.textMuted, fontSize: 11.5),
-                                      ),
-                                    ],
-                                  ),
-                                ),
-                                IconButton(
-                                  icon: Icon(Icons.tune_rounded, color: p.textSecondary, size: 20),
-                                  onPressed: () => _showEditAppRule(context, rule),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
-                      );
-                    }),
-                  ),
-          ),
-
-          const SizedBox(height: 20),
-          SectionHeader(
             title: 'Scheduled Focus Blocks',
             actionLabel: '+ New',
             palette: p,
             onAction: () => _showAddScheduleDialog(context),
           ),
           const SizedBox(height: 10),
-
           if (s.schedules.isEmpty)
             SurfaceCard(
               palette: p,
               child: Text(
-                'No schedules yet. Create repeating study or bedtime blocks (runs automatically even when Reclaim is closed).',
+                'No custom schedules yet. Classes marked "Auto-block" in Study → Timetable also block distractions automatically!',
                 style: TextStyle(color: p.textMuted, fontSize: 12.5),
               ),
             )
@@ -402,49 +628,6 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
                   ),
                 )),
 
-          const SizedBox(height: 16),
-          SectionHeader(
-            title: 'Distracting Websites',
-            actionLabel: '+ Add Site',
-            palette: p,
-            onAction: () => _showAddSiteDialog(context),
-          ),
-          const SizedBox(height: 10),
-          SurfaceCard(
-            palette: p,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        'Blocks domains in Chrome, Brave, Firefox, Edge, Opera, DuckDuckGo & Samsung Internet',
-                        style: TextStyle(color: p.textSecondary, fontSize: 12.5),
-                      ),
-                    ),
-                    Switch(
-                      value: s.shield.siteBlockingEnabled,
-                      onChanged: (v) => s.updateShield(s.shield.copyWith(siteBlockingEnabled: v)),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: s.shield.blockedSites.map((site) => Chip(
-                        label: Text(site, style: TextStyle(color: p.textPrimary, fontSize: 12)),
-                        backgroundColor: p.surfaceAlt,
-                        side: BorderSide(color: p.border),
-                        deleteIconColor: p.textMuted,
-                        onDeleted: () => s.removeBlockedSite(site),
-                      )).toList(),
-                ),
-              ],
-            ),
-          ),
-
           const SizedBox(height: 20),
           SectionHeader(
             title: "Today's Screen Time",
@@ -463,7 +646,7 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
               palette: p,
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
               child: Column(
-                children: s.blockedLog.take(6).map((item) => Padding(
+                children: s.blockedLog.take(8).map((item) => Padding(
                       padding: const EdgeInsets.symmetric(vertical: 7),
                       child: Row(
                         children: [
@@ -505,16 +688,13 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
                 Icon(Icons.bar_chart_rounded, color: p.secondary, size: 22),
                 const SizedBox(width: 10),
                 Expanded(
-                  child: Text(
-                    'Usage Access Required',
-                    style: TextStyle(color: p.textPrimary, fontSize: 14.5, fontWeight: FontWeight.w700),
-                  ),
+                  child: Text('Usage Access Required', style: TextStyle(color: p.textPrimary, fontSize: 14.5, fontWeight: FontWeight.w700)),
                 ),
               ],
             ),
             const SizedBox(height: 8),
             Text(
-              'Grant Usage Access to see your real phone screen time, app launches, and enforce daily app quotas. No placeholder numbers are ever shown.',
+              'Grant Usage Access to see real phone screen time, app open counts, and enforce daily app quotas.',
               style: TextStyle(color: p.textMuted, fontSize: 12.5, height: 1.4),
             ),
             const SizedBox(height: 12),
@@ -543,7 +723,6 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
     }
 
     final maxM = s.usageApps.map((e) => e.minutes).fold(1, (a, b) => a > b ? a : b);
-
     return SurfaceCard(
       palette: p,
       child: Column(
@@ -551,23 +730,12 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
         children: [
           Row(
             children: [
-              Text(
-                formatMinutes(s.usageTotalMinutes),
-                style: TextStyle(
-                  color: p.textPrimary,
-                  fontSize: 24,
-                  fontWeight: FontWeight.w800,
-                  fontFeatures: TabularText.features,
-                ),
-              ),
+              Text(formatMinutes(s.usageTotalMinutes), style: TextStyle(color: p.textPrimary, fontSize: 24, fontWeight: FontWeight.w800, fontFeatures: TabularText.features)),
               const SizedBox(width: 10),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
                 decoration: BoxDecoration(color: p.accentSoft, borderRadius: BorderRadius.circular(99)),
-                child: Text(
-                  '${s.usageTotalLaunches} opens',
-                  style: TextStyle(color: p.accent, fontSize: 10.5, fontWeight: FontWeight.w700),
-                ),
+                child: Text('${s.usageTotalLaunches} opens', style: TextStyle(color: p.accent, fontSize: 10.5, fontWeight: FontWeight.w700)),
               ),
             ],
           ),
@@ -579,17 +747,9 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
                     Row(
                       children: [
                         Expanded(
-                          child: Text(
-                            item.appName,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(color: p.textPrimary, fontSize: 13, fontWeight: FontWeight.w600),
-                          ),
+                          child: Text(item.appName, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(color: p.textPrimary, fontSize: 13, fontWeight: FontWeight.w600)),
                         ),
-                        Text(
-                          '${formatMinutes(item.minutes)} • ${item.launches}x',
-                          style: TextStyle(color: p.textSecondary, fontSize: 11.5, fontFeatures: TabularText.features),
-                        ),
+                        Text('${formatMinutes(item.minutes)} • ${item.launches}x', style: TextStyle(color: p.textSecondary, fontSize: 11.5, fontFeatures: TabularText.features)),
                       ],
                     ),
                     const SizedBox(height: 5),
@@ -673,11 +833,7 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
                         ? Center(
                             child: Padding(
                               padding: const EdgeInsets.all(24),
-                              child: Text(
-                                'No installed launcher apps detected on this device/preview.',
-                                textAlign: TextAlign.center,
-                                style: TextStyle(color: p.textMuted),
-                              ),
+                              child: Text('No installed launcher apps detected on this device.', textAlign: TextAlign.center, style: TextStyle(color: p.textMuted)),
                             ),
                           )
                         : ListView.builder(
@@ -731,22 +887,16 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
                   Text(limit == 0 ? 'Off' : '${limit}m / day', style: TextStyle(color: p.accent, fontWeight: FontWeight.w700, fontFeatures: TabularText.features)),
                 ],
               ),
-              Slider(
-                value: limit.toDouble(),
-                min: 0,
-                max: 180,
-                divisions: 36,
-                onChanged: (v) => setD(() => limit = v.round()),
-              ),
+              Slider(value: limit.toDouble(), min: 0, max: 180, divisions: 36, onChanged: (v) => setD(() => limit = v.round())),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Block during Focus & Schedules'),
+                title: const Text('Block in Focus, Quick Lock & Schedules'),
                 value: focusBlock,
                 onChanged: (v) => setD(() => focusBlock = v),
               ),
               SwitchListTile(
                 contentPadding: EdgeInsets.zero,
-                title: const Text('Always Block (Strict Lock)'),
+                title: const Text('Always Block (Immediate)'),
                 value: always,
                 onChanged: (v) => setD(() => always = v),
               ),
@@ -764,16 +914,9 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
                   const SizedBox(width: 10),
                   Expanded(
                     child: FilledButton(
-                      style: FilledButton.styleFrom(
-                        backgroundColor: p.accent,
-                        foregroundColor: p.isDark ? const Color(0xFF07110E) : Colors.white,
-                      ),
+                      style: FilledButton.styleFrom(backgroundColor: p.accent, foregroundColor: p.isDark ? const Color(0xFF07110E) : Colors.white),
                       onPressed: () {
-                        s.updateBlockedAppRule(rule.copyWith(
-                          dailyLimitMinutes: limit,
-                          blockDuringFocus: focusBlock,
-                          alwaysBlocked: always,
-                        ));
+                        s.updateBlockedAppRule(rule.copyWith(dailyLimitMinutes: limit, blockDuringFocus: focusBlock, alwaysBlocked: always));
                         Navigator.pop(ctx);
                       },
                       child: const Text('Save Rule'),
@@ -808,7 +951,7 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
               TextField(
                 controller: nameCtrl,
                 decoration: InputDecoration(
-                  hintText: 'e.g., Afternoon Problem Solving',
+                  hintText: 'e.g., Evening Study Block',
                   filled: true,
                   fillColor: p.surfaceAlt,
                   border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
@@ -856,18 +999,8 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
                       width: 30,
                       height: 30,
                       alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: on ? p.accent : p.surfaceAlt,
-                        borderRadius: BorderRadius.circular(8),
-                      ),
-                      child: Text(
-                        dayLetters[i],
-                        style: TextStyle(
-                          color: on ? (p.isDark ? const Color(0xFF07110E) : Colors.white) : p.textMuted,
-                          fontSize: 12,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
+                      decoration: BoxDecoration(color: on ? p.accent : p.surfaceAlt, borderRadius: BorderRadius.circular(8)),
+                      child: Text(dayLetters[i], style: TextStyle(color: on ? (p.isDark ? const Color(0xFF07110E) : Colors.white) : p.textMuted, fontSize: 12, fontWeight: FontWeight.w700)),
                     ),
                   );
                 }),
@@ -901,11 +1034,7 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Block Website'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          decoration: const InputDecoration(hintText: 'e.g., twitter.com, twitch.tv'),
-        ),
+        content: TextField(controller: ctrl, autofocus: true, decoration: const InputDecoration(hintText: 'e.g., twitter.com, twitch.tv, reddit.com')),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
           FilledButton(
@@ -926,11 +1055,7 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Whitelist YouTube Channel'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          decoration: const InputDecoration(hintText: 'e.g., 3Blue1Brown, Unacademy'),
-        ),
+        content: TextField(controller: ctrl, autofocus: true, decoration: const InputDecoration(hintText: 'e.g., 3Blue1Brown, Physics Wallah')),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
           FilledButton(
@@ -946,18 +1071,37 @@ class _ShieldScreenState extends State<ShieldScreen> with WidgetsBindingObserver
   }
 }
 
+class _QuickLockPill extends StatelessWidget {
+  final String label;
+  final ReclaimPalette palette;
+  final VoidCallback onTap;
+
+  const _QuickLockPill({required this.label, required this.palette, required this.onTap});
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        decoration: BoxDecoration(
+          color: palette.accentSoft,
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: palette.accent.withValues(alpha: 0.45)),
+        ),
+        child: Text(label, style: TextStyle(color: palette.accent, fontSize: 12.5, fontWeight: FontWeight.w700)),
+      ),
+    );
+  }
+}
+
 class _PermChip extends StatelessWidget {
   final String label;
   final bool granted;
   final ReclaimPalette palette;
   final VoidCallback onTap;
 
-  const _PermChip({
-    required this.label,
-    required this.granted,
-    required this.palette,
-    required this.onTap,
-  });
+  const _PermChip({required this.label, required this.granted, required this.palette, required this.onTap});
 
   @override
   Widget build(BuildContext context) {
@@ -973,20 +1117,9 @@ class _PermChip extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              granted ? Icons.check_circle_rounded : Icons.settings_rounded,
-              size: 13,
-              color: granted ? palette.accent : palette.secondary,
-            ),
+            Icon(granted ? Icons.check_circle_rounded : Icons.settings_rounded, size: 13, color: granted ? palette.accent : palette.secondary),
             const SizedBox(width: 5),
-            Text(
-              label,
-              style: TextStyle(
-                color: granted ? palette.accent : palette.textPrimary,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
+            Text(label, style: TextStyle(color: granted ? palette.accent : palette.textPrimary, fontSize: 11.5, fontWeight: FontWeight.w600)),
           ],
         ),
       ),
@@ -1002,14 +1135,7 @@ class _ToggleRow extends StatelessWidget {
   final bool value;
   final ValueChanged<bool> onChanged;
 
-  const _ToggleRow({
-    required this.palette,
-    required this.icon,
-    required this.title,
-    required this.subtitle,
-    required this.value,
-    required this.onChanged,
-  });
+  const _ToggleRow({required this.palette, required this.icon, required this.title, required this.subtitle, required this.value, required this.onChanged});
 
   @override
   Widget build(BuildContext context) {
@@ -1020,10 +1146,7 @@ class _ToggleRow extends StatelessWidget {
           Container(
             width: 36,
             height: 36,
-            decoration: BoxDecoration(
-              color: value ? palette.accentSoft : palette.surfaceAlt,
-              borderRadius: BorderRadius.circular(10),
-            ),
+            decoration: BoxDecoration(color: value ? palette.accentSoft : palette.surfaceAlt, borderRadius: BorderRadius.circular(10)),
             child: Icon(icon, color: value ? palette.accent : palette.textMuted, size: 19),
           ),
           const SizedBox(width: 12),

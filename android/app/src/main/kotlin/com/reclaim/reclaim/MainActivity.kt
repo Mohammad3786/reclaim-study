@@ -65,19 +65,38 @@ class MainActivity : FlutterActivity() {
                         }
                     }
 
-                    // Full permissions status for reliable Android blocking
+                    // Full permissions + live blocker engine diagnostics
                     "getPermissionsStatus" -> {
+                        val now = System.currentTimeMillis()
+                        val hb = ShieldRuleEngine.lastHeartbeatMs
+                        val hbAge = if (hb > 0L) ((now - hb) / 1000L).toInt() else -1
                         result.success(
                             mapOf(
                                 "usageAccess" to UsageMonitor.hasUsagePermission(this),
                                 "accessibility" to isAccessibilityServiceEnabled(),
+                                "accessibilityConnected" to ShieldRuleEngine.serviceConnected,
                                 "overlay" to OverlayShieldManager.hasOverlayPermission(this),
                                 "batteryExempt" to isIgnoringBatteryOptimizations(),
                                 "dndPolicy" to isDndPolicyGranted(),
                                 "notifications" to areNotificationsEnabled(),
+                                "watchdogRunning" to ShieldRuleEngine.watchdogRunning,
+                                "heartbeatAgeSec" to hbAge,
+                                "lastSeenPackage" to ShieldRuleEngine.lastSeenPackage,
+                                "lastUrlDetected" to ShieldRuleEngine.lastUrlDetected,
+                                "lastError" to ShieldRuleEngine.lastError,
                                 "blockedCount" to ShieldRuleEngine.getTodayBlockedCount(this)
                             )
                         )
+                    }
+
+                    "openAppInfoSettings" -> {
+                        openSettingsSafely(
+                            Intent(
+                                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                Uri.parse("package:$packageName")
+                            )
+                        )
+                        result.success(true)
                     }
 
                     "openUsageSettings" -> {

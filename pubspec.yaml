@@ -1,7 +1,7 @@
 name: reclaim
 description: "Reclaim — Free premium focus timer, app & Reels blocker, and all-in-one study companion."
 publish_to: 'none'
-version: 2.0.0+2
+version: 3.0.0+3
 
 environment:
   sdk: ^3.10.0

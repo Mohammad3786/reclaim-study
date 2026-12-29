@@ -5,6 +5,7 @@ import '../models/models.dart';
 import '../services/app_store.dart';
 import '../theme/app_theme.dart';
 import '../widgets/common_widgets.dart';
+import '../widgets/student_tools_views.dart';
 
 class StudyScreen extends StatefulWidget {
   final AppStore store;
@@ -21,7 +22,7 @@ class StudyScreen extends StatefulWidget {
 }
 
 class _StudyScreenState extends State<StudyScreen> {
-  int _tab = 0; // 0 Tasks, 1 Flashcards, 2 Notes, 3 Habits
+  int _tab = 0; // 0 Tasks, 1 Cards, 2 Timetable, 3 Attendance, 4 CGPA, 5 Notes, 6 Habits, 7 Breathe
   String _noteSearch = '';
   int _taskFilter = 0; // 0 All, 1 Pending, 2 Done
 
@@ -44,46 +45,48 @@ class _StudyScreenState extends State<StudyScreen> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text('Study Hub', style: TextStyle(color: p.textPrimary, fontSize: 26, fontWeight: FontWeight.w800, letterSpacing: -0.6)),
-                      Text('Tasks, exams, SM-2 flashcards, notes & habits', style: TextStyle(color: p.textMuted, fontSize: 12.5)),
+                      Text('Tasks, cards, timetable, attendance, CGPA & more', style: TextStyle(color: p.textMuted, fontSize: 12.5)),
                     ],
                   ),
                 ),
                 const SizedBox(width: 8),
-                IconButton.filled(
-                  style: IconButton.styleFrom(
-                    backgroundColor: p.accent,
-                    foregroundColor: p.isDark ? const Color(0xFF07110E) : Colors.white,
+                if (_tab != 7)
+                  IconButton.filled(
+                    style: IconButton.styleFrom(
+                      backgroundColor: p.accent,
+                      foregroundColor: p.isDark ? const Color(0xFF07110E) : Colors.white,
+                    ),
+                    onPressed: () {
+                      if (_tab == 0) _showAddTaskSheet(context);
+                      if (_tab == 1) _showAddDeckDialog(context);
+                      if (_tab == 2) showAddClassDialog(context, s);
+                      if (_tab == 3) showAddAttendanceDialog(context, s);
+                      if (_tab == 4) showAddCourseDialog(context, s);
+                      if (_tab == 5) _showNoteEditor(context, null);
+                      if (_tab == 6) _showAddHabitDialog(context);
+                    },
+                    icon: const Icon(Icons.add_rounded),
                   ),
-                  onPressed: () {
-                    if (_tab == 0) _showAddTaskSheet(context);
-                    if (_tab == 1) _showAddDeckDialog(context);
-                    if (_tab == 2) _showNoteEditor(context, null);
-                    if (_tab == 3) _showAddHabitDialog(context);
-                  },
-                  icon: const Icon(Icons.add_rounded),
-                ),
               ],
             ),
           ),
 
-          // Segmented bar
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 20),
-            child: Container(
-              padding: const EdgeInsets.all(4),
-              decoration: BoxDecoration(
-                color: p.surface,
-                borderRadius: BorderRadius.circular(15),
-                border: Border.all(color: p.border),
-              ),
-              child: Row(
-                children: [
-                  _segItem('Tasks', 0, p),
-                  _segItem('Cards (${s.totalDueFlashcards})', 1, p),
-                  _segItem('Notes', 2, p),
-                  _segItem('Habits', 3, p),
-                ],
-              ),
+          // Scrollable segmented strip so all 8 student tools fit cleanly even on 360dp phones
+          SizedBox(
+            height: 40,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 20),
+              children: [
+                _segItem('Tasks', 0, p),
+                _segItem('Cards (${s.totalDueFlashcards})', 1, p),
+                _segItem('Timetable', 2, p),
+                _segItem('Attendance', 3, p),
+                _segItem('CGPA', 4, p),
+                _segItem('Notes', 5, p),
+                _segItem('Habits', 6, p),
+                _segItem('Breathe', 7, p),
+              ],
             ),
           ),
 
@@ -93,8 +96,12 @@ class _StudyScreenState extends State<StudyScreen> {
             child: switch (_tab) {
               0 => _buildTasksTab(p, s),
               1 => _buildFlashcardsTab(p, s),
-              2 => _buildNotesTab(p, s),
-              _ => _buildHabitsTab(p, s),
+              2 => TimetableView(store: s),
+              3 => AttendanceView(store: s),
+              4 => CgpaView(store: s),
+              5 => _buildNotesTab(p, s),
+              6 => _buildHabitsTab(p, s),
+              _ => BreatheView(palette: p),
             },
           ),
         ],
@@ -104,23 +111,24 @@ class _StudyScreenState extends State<StudyScreen> {
 
   Widget _segItem(String label, int index, ReclaimPalette p) {
     final sel = _tab == index;
-    return Expanded(
+    return Padding(
+      padding: const EdgeInsets.only(right: 8),
       child: GestureDetector(
         onTap: () => setState(() => _tab = index),
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 180),
-          padding: const EdgeInsets.symmetric(vertical: 9),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
           decoration: BoxDecoration(
-            color: sel ? p.surfaceAlt : Colors.transparent,
-            borderRadius: BorderRadius.circular(11),
+            color: sel ? p.accentSoft : p.surface,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: sel ? p.accent : p.border),
           ),
           alignment: Alignment.center,
           child: Text(
             label,
             maxLines: 1,
-            overflow: TextOverflow.ellipsis,
             style: TextStyle(
-              color: sel ? p.textPrimary : p.textMuted,
+              color: sel ? p.accent : p.textSecondary,
               fontSize: 12,
               fontWeight: sel ? FontWeight.w700 : FontWeight.w500,
             ),
